@@ -46,5 +46,7 @@ obs='''            "public_obs_rev": 1,
 '''
 change(root/'crates/sts-wasm/src/lib.rs',[('fn pile_card(c:', fields+'\nfn pile_card(c:',1),('"base_block": c.base_block, "base_magic": c.base_magic})','"base_block": c.base_block, "base_magic": c.base_magic, "public_flags": public_card(c)})',1),('            "potions_now":',obs+'            "potions_now":',1)])
 from finish import finish
+from transport import transport
 finish(root)
-print('public observation patch applied')
+transport(root, change)
+print('public observation and transport patches applied')

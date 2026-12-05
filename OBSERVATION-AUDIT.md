@@ -23,6 +23,16 @@
 
 ## 引擎、来源和构建
 
-旧版始终使用原样 `sts.wasm`。`sts-public.wasm` 来自 [spire-engine](https://github.com/jackybabes/spire-engine/tree/420d17b19ec3dd112f3228c1d0770f78b9914bd5)，MIT 许可见 `engine-LICENSE`。`sim-public/` 中的公开规则描述也是这个版本的 MIT 查看器数据。包内新版 WASM SHA-256：`1013f8655e65c0e62169421f1d7100e0ce6111bcbb3157946e72cf7a64a8d051`。无需安装 Rust 即可用工作台。
+旧版始终使用原样 `sts.wasm`。`sts-public.wasm` 来自 [spire-engine](https://github.com/jackybabes/spire-engine/tree/420d17b19ec3dd112f3228c1d0770f78b9914bd5)，MIT 许可见 `engine-LICENSE`。`sim-public/` 中的公开规则描述也是这个版本的 MIT 查看器数据。包内 v4 P2 WASM SHA-256：`01382f7a8a323c0dd7ca8cc677cffc1c51af3b5d3901086869a2849c8496e4e4`。无需安装 Rust 即可用工作台。
 
-如要自行构建，在指定提交的干净源码副本上运行 `python /path/to/Silent-Reward-Lab/sim-public/patch.py /path/to/checkout`；进入该 checkout 后运行 `cargo build --locked --release --target wasm32-unknown-unknown -p sts-wasm`。本机验证环境为 Rust 1.91.1、Linux x86_64，使用 `cargo test --locked -p sts-wasm --lib lab_public_fixture` 跑原生夹具。产物为 `target/wasm32-unknown-unknown/release/sts_wasm.wasm`，只对应工作台的 `sts-public.wasm`，不要替换旧引擎。
+用 Linux x86_64、Rust 1.91.1 和 `wasm32-unknown-unknown` target 构建。为重现上述 SHA-256：
+
+1. 进入指定提交的干净 LF 源码副本（可用该提交的 `git archive` 解包）。运行 `PYTHONDONTWRITEBYTECODE=1 python3 /path/to/Silent-Reward-Lab/sim-public/patch.py .`。
+2. 运行 `RUSTFLAGS="--remap-path-prefix=$PWD=/spire-engine --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" cargo build --locked --release --target wasm32-unknown-unknown -p sts-wasm`。两个独立解包目录使用此命令得到相同 SHA-256。
+3. 产物 `target/wasm32-unknown-unknown/release/sts_wasm.wasm`（或 `$CARGO_TARGET_DIR` 下的同一路径）只对应工作台的 `sts-public.wasm`，不要替换旧引擎。`cargo test --locked -p sts-wasm --lib lab_public_fixture` 重跑原生公开观测夹具。
+
+## v4 P2：公开状态传输
+
+- 新 WASM 导出 `public_delta_v1`。原始 JSON `new_run` 或 `step` 可显式传 `"public_delta":true`；`new_run` 总是完整。只有后续 opt-in `step` 在命中时省略 `obs.map` 或同时省略 `obs.deck` 和 `deck_flags`；变化时发送对应段的全量。比较的是有序的公开字段，不用哈希，也不依赖隐藏 RNG、卡牌实例 ID 或暗面信息。未 opt-in 的视图回复及 `view`、`goto`、`load`、`net_step` 始终完整并清除增量基线；`info`、`log`、`save` 等非视图结果不改变基线。
+- `engine.mjs` 默认仅对支持该导出的 WASM 启用，并恢复完整公开视图。相邻视图可以共享深冻结的 `obs.map`、`obs.deck`、`deck_flags`，包括内部对象和数组；跨 `new_run` 不共享。回放可保留旧视图读数，但不能原地修改共享段。需要独立可变对象或调试完整传输时，用 `engine(bytesOrModule, {compact:false})`；旧 WASM 自动走全量。视图内的合法动作标签复用同一公开屏幕观测，不改标签文本或接口版本。
+- `node test-v4-engine.mjs [旧版 WASM 路径]`：4 个固定开局、578 步，与完整传输及 `b382a0f` 的旧 WASM 逐步比较全部视图，覆盖真实 Act 2 地图替换、35 次牌组段更新（含一次仅瓶装标记改变）、重开及 `goto/load`。测试默认从 Git 读取旧二进制；没有该提交可显式传路径。样本中步回复从 6,998,478 降至 3,172,851 字节（−54.7%）；这是传输量，不是训练吞吐或全游戏等价证明。
