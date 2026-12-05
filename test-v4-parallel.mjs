@@ -42,8 +42,27 @@ try{
   restored.progress.verifyEvery=3;assert.equal(boundarySize(restored),2);
 }finally{pool.trim(0)}
 
+// The original reservoir is an independent all-step gradient oracle when its limit
+// covers the entire episode. Forced single-choice steps must still train the critic.
+for(const shape of [{shape:presets.small},{d:32}]){
+  const full=fresh({...shape,ascension:0,cap:48}),sampled=load(save(full));
+  assert.equal(full.settings.samples,0);
+  sampled.settings.samples=128;
+  const a=run(call,full),b=run(call,sampled);
+  assert.deepEqual(a,b);
+  assert.equal(a.samples,a.steps);
+  assert.deepEqual(full.model.w,sampled.model.w);
+  assert.deepEqual(full.opt,sampled.opt);
+  sampled.settings.samples=2;
+  assert.equal(run(call,sampled).samples,2);
+  assert.equal(run(call,full,{train:false}).samples,0);
+  const old=save(full);delete old.settings.samples;
+  assert.equal(load(old).settings.samples,32);
+  for(const invalid of [-1,129,2.5,null])assert.throws(()=>load({...old,settings:{...old.settings,samples:invalid}}));
+}
+
 // Different caching/arena budgets and a deterministic reload cannot change numerics.
-for(const settings of [options,{d:64,ascension:0,cap:120}]){
+for(const settings of [options,{...options,samples:32},{d:64,ascension:0,cap:120,samples:32}]){
   const cached=fresh(settings),plain=load(save(cached));
   for(let i=0;i<4;i++){
     assert.deepEqual(run(call,cached),run(call,plain,{cache:false,retain:false}));

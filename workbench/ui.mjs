@@ -1,7 +1,7 @@
 import {model} from '../model-binding.mjs';
 import {nextAuto} from '../autosave.mjs';
 import {bindRecipeSteppers} from '../recipe-stepper.mjs';
-import {drawCurve} from './curve.mjs';
+import {drawCurve,drawTrainTrace} from './curve.mjs';
 import {rewardEditor} from './reward-editor.mjs';
 
 const $=id=>document.getElementById(id);
@@ -137,7 +137,7 @@ function showStep(){
 }
 $('step').oninput=showStep;
 
-function plotTraining(){drawCurve($('trainCurve'),$('trainTraceInfo'),progress.train,$('trainMetric').value)}
+function plotTraining(){drawTrainTrace($('trainCurve'),$('trainTraceInfo'),progress.trainTrace,seq,$('trainMetric').value)}
 function plotValidation(){
   const rows=progress.validation.filter(row=>row.n===progress.verifyCount);
   drawCurve($('valCurve'),$('valTraceInfo'),rows,$('valMetric').value,true);

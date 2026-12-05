@@ -172,6 +172,29 @@ def checked_body(body, kind):
             if not valid:
                 raise ValueError('v4 近期轨迹记录无效')
             last = row['seq']
+    if 'trainTrace' in p:
+        trace = p['trainTrace']
+        if not isinstance(trace, dict) or not isinstance(trace.get('points'), list) or len(trace['points']) > 50:
+            raise ValueError('v4 百局训练轨迹无效')
+        prev_end = 0
+        for bucket in trace['points']:
+            if (not isinstance(bucket, dict) or not integer(bucket.get('start'), prev_end + 1, seq)
+                    or bucket.get('start') <= seq - 5000
+                    or bucket.get('end') != bucket['start'] + 99 or bucket['end'] > seq
+                    or not number(bucket.get('reward'), -1e15, 1e15)
+                    or not number(bucket.get('floor'), 0, 10_000)
+                    or not integer(bucket.get('wins'), 0, 100)):
+                raise ValueError('v4 百局训练轨迹记录无效')
+            prev_end = bucket['end']
+        pending = trace.get('pending')
+        if pending is not None:
+            if (not isinstance(pending, dict) or not integer(pending.get('start'), prev_end + 1, seq)
+                    or not integer(pending.get('n'), 1, 99)
+                    or pending['start'] + pending['n'] - 1 > seq
+                    or not number(pending.get('reward'), -1e17, 1e17)
+                    or not number(pending.get('floor'), 0, 1_000_000)
+                    or not integer(pending.get('wins'), 0, pending['n'])):
+                raise ValueError('v4 百局训练轨迹待完成组无效')
     if kind == 'best':
         point = p['validation'][-1] if p['validation'] else None
         if not point or point['seq'] != seq or point['n'] != verify_count:

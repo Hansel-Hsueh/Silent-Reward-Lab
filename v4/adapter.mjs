@@ -2,7 +2,7 @@ import {fields,layoutNew,estimateStep,presets as shapePresets,standard} from './
 import {checkSamples,checkpointHeader,commit,fresh,load,save} from './train.mjs';
 import {boundarySize,play} from './batch.mjs';
 import {applyRecipe,defaultRecipe,labels,max,min,normalizeRecipe,rewardGroups} from './rewards.mjs';
-import {checkLatestEvery,checkVerifyCount,checkVerifyEvery,emptyProgress,logValidation} from './progress.mjs';
+import {checkLatestEvery,checkVerifyCount,checkVerifyEvery,emptyProgress,logValidation,resetHistory} from './progress.mjs';
 
 const fieldSpec=key=>({key,label:fields[key][0],min:fields[key][1],max:fields[key][2]});
 
@@ -50,5 +50,5 @@ export const model={
   boundarySize,
   play,
   rewards:{defaultRecipe,labels,min,max,normalizeRecipe,rewardGroups,applyRecipe},
-  progress:{emptyProgress,checkLatestEvery,checkVerifyEvery,checkVerifyCount,logValidation}
+  progress:{emptyProgress,checkLatestEvery,checkVerifyEvery,checkVerifyCount,logValidation,resetHistory}
 };

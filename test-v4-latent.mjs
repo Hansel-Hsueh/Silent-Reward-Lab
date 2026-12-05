@@ -6,9 +6,24 @@ import {emptyProgress,logTraining,logValidation,restoreProgress} from './v4/prog
 const progress=emptyProgress(),rows=Array.from({length:8},(_,i)=>({floor:i,total:i,win:+(i===7)}));
 for(let seq=1;seq<=202;seq++){logTraining(progress,seq,rows[0]);logValidation(progress,seq,rows)}
 assert.equal(progress.train.length,200);assert.equal(progress.train[0].seq,3);
+assert.equal(progress.trainTrace.points.length,2);assert.equal(progress.trainTrace.points[0].start,1);
+assert.equal(progress.trainTrace.points[1].end,200);assert.equal(progress.trainTrace.pending.n,2);
 assert.equal(progress.validation.length,200);assert.equal(progress.validation[0].seq,3);
 assert.equal(logValidation(progress,202,rows).reward,3.5);assert.equal(progress.validation.length,200);
 assert.deepEqual(restoreProgress(progress,202),progress);assert.throws(()=>restoreProgress(progress,201));
+// Rolling 5,000-episode window keeps at most 50 complete 100-episode buckets.
+const longRun=emptyProgress();
+for(let seq=1;seq<=5205;seq++)logTraining(longRun,seq,{floor:seq%50,total:seq/100,win:+(seq%100===0)});
+assert.equal(longRun.trainTrace.points.length,49);
+assert.equal(longRun.trainTrace.points[0].start,301);
+assert.equal(longRun.trainTrace.points.at(-1).end,5200);
+assert.equal(longRun.trainTrace.pending.start,5201);assert.equal(longRun.trainTrace.pending.n,5);
+assert.deepEqual(restoreProgress(longRun,5205),longRun);
+// Legacy checkpoints without trainTrace reconstruct buckets from retained train rows.
+const {trainTrace:_omit,...legacyProgress}=progress;
+const rebuilt=restoreProgress(legacyProgress,202);
+assert.equal(rebuilt.trainTrace.points.length,2);
+assert.equal(rebuilt.trainTrace.points[0].start,3);assert.equal(rebuilt.trainTrace.pending,null);
 const oldProgress={verifyEvery:0,train:[],validation:[]};
 assert.deepEqual(restoreProgress(oldProgress,0),{...emptyProgress(),verifyEvery:0});
 const configured=restoreProgress({...progress,latestEvery:0,verifyEvery:0,verifyCount:3},202);

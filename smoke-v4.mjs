@@ -23,6 +23,15 @@ export async function checkV4({call,run,until,dir}){
   await until("document.querySelector('#status').textContent.replaceAll(',','').includes('270305 参数')");
   await page('train');
   assert.ok(await run("['ascension','cap','lr','gamma'].every(id=>document.getElementById(id).closest('[data-page]').dataset.page==='train')"));
+  assert.ok(await run("document.querySelector('#updateMode').value==='full' && document.querySelector('#sampleLimit').disabled"));
+  await run(`const mode=document.querySelector('#updateMode'),limit=document.querySelector('#sampleLimit');
+    mode.value='sample';mode.dispatchEvent(new Event('change'));
+    limit.value=129;limit.dispatchEvent(new Event('input'))`);
+  assert.ok(await run("!limit.disabled && document.querySelector('#applyTraining').disabled"));
+  await run("limit.value=5;limit.dispatchEvent(new Event('input'));document.querySelector('#applyTraining').click()");
+  await until("document.querySelector('#status').textContent.includes('训练配置已应用') && !document.querySelector('#applyTraining').disabled");
+  assert.equal(JSON.parse(readFileSync(join(dir,'v4-defaults.json'))).training.samples,5);
+  await run("mode.value='full';mode.dispatchEvent(new Event('change'))");
   await run("const c=document.querySelector('#cap');c.value=0;c.dispatchEvent(new Event('input'))");
   assert.ok(await run("document.querySelector('#applyTraining').disabled && !document.querySelector('#fresh').disabled"));
   await run("c.value=10;c.dispatchEvent(new Event('input'));const l=document.querySelector('#lr');l.value='0.0005';l.dispatchEvent(new Event('input'));const g=document.querySelector('#gamma');g.value='0.99';g.dispatchEvent(new Event('input'));document.querySelector('#applyTraining').click()");
@@ -32,7 +41,8 @@ export async function checkV4({call,run,until,dir}){
   await until("document.querySelector('#perfState').textContent.includes('2 路 / 每批 4 局')");
   await click('one');await until(episode(1));
   assert.ok(await run("document.querySelector('#speed').textContent.includes('步/秒') && document.querySelector('#speed').textContent.includes('局/分')"));
-  assert.equal(await run("document.querySelectorAll('#trainCurve circle').length"),1);
+  assert.equal(await run("document.querySelectorAll('#trainCurve circle').length"),0);
+  assert.ok(await run("document.querySelector('#trainTraceInfo').textContent.includes('当前组 1/100 局')"));
   await page('eval');await click('eval');
   await until("document.querySelector('#evalResult').textContent.includes('固定 8 局') && document.querySelector('#move').textContent.includes('策略概率') && document.querySelector('#bestState').textContent.includes('已更新 best')");
   const saves=join(dir,'checkpoints','v4','rl','default'),latest=join(saves,'latest.json');
@@ -46,6 +56,13 @@ export async function checkV4({call,run,until,dir}){
 
   // Use a valid checkpoint one episode before the boundary rather than training 499 episodes.
   ck.seq=ck.updates=ck.adam.t=499;
+  ck.progress.trainTrace={
+    points:[
+      {start:300,end:399,reward:1.2,floor:8.5,wins:0},
+      {start:400,end:499,reward:2.4,floor:14.2,wins:1}
+    ],
+    pending:null
+  };
   await page('train');await run(`(()=>{window.confirm=()=>true;const d=new DataTransfer();d.items.add(new File([${JSON.stringify(JSON.stringify(ck))}],'boundary.json'));const f=document.querySelector('#file');f.files=d.files;f.dispatchEvent(new Event('change'))})()`);
   await until(episode(499));assert.ok(!existsSync(latest));
   mkdirSync(latest); // Reject the atomic replace on the isolated test server.
@@ -60,6 +77,7 @@ export async function checkV4({call,run,until,dir}){
   await click('one');await until(episode(501));assert.equal(readFileSync(latest,'utf8'),latestBody);
   await click('loadLatest');await until(episode(500));
   assert.equal(await run("document.querySelectorAll('#trainCurve circle').length"),2);
+  assert.ok(await run("document.querySelector('#trainTraceInfo').textContent.includes('2 个百局组') && document.querySelector('#trainTraceInfo').textContent.includes('当前组 1/100 局')"));
   await page('eval');assert.equal(await run("document.querySelectorAll('#valCurve circle').length"),2);
 
   await call('Emulation.setDeviceMetricsOverride',{width:360,height:740,deviceScaleFactor:1,mobile:true});
@@ -148,6 +166,7 @@ export async function checkV4({call,run,until,dir}){
   await changeReward(.05);await click('applyRewards');
   await until(textHas('status','新奖励配方已应用'));
   await page('train');assert.equal(await run("document.querySelectorAll('#trainCurve circle').length"),0);
+  assert.ok(await run("document.querySelector('#trainTraceInfo').textContent.includes('当前组 0/100 局')"));
   await click('one');await until(episode(505));
   await page('rewards');assert.ok(await run(textHas('rewardBill','训练第 505 局')));
   await click('rewardDefaults');assert.equal(await run("document.querySelector('#reward-14').value"),'0');

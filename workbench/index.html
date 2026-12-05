@@ -133,10 +133,10 @@ small,p{color:#a9c0b5;margin:.35em 0}
   </div>
   <output id="latestState"></output>
  </fieldset>
- <fieldset><legend>训练轨迹</legend>
+ <fieldset><legend>训练轨迹（每 100 局平均 · 近 5,000 局）</legend>
   <div class="row"><label>指标 <select id="trainMetric"><option value="reward">总奖励</option><option value="floor">最终楼层</option></select></label></div>
-  <p id="trainTraceInfo">暂无训练记录</p>
-  <svg id="trainCurve" class="curve" viewBox="0 0 600 150" role="img" aria-label="近期训练轨迹"></svg>
+  <p id="trainTraceInfo">暂无完整百局组 · 当前组 0/100 局</p>
+  <svg id="trainCurve" class="curve" viewBox="0 0 600 150" role="img" aria-label="每百局训练均值，近 5000 局"></svg>
  </fieldset>
 </section>
 

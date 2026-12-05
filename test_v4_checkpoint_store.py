@@ -27,6 +27,24 @@ class V4CheckpointStoreTest(unittest.TestCase):
             **extra,
         }).encode('ascii')
 
+    def test_backprop_coverage(self):
+        defaults = self.directory / 'defaults.json'
+        ck = json.loads(self.body(500))
+        for limit in (0, 1, 32, 128, -1, 1.5, 129, None):
+            ck['settings']['samples'] = limit
+            body = json.dumps(ck).encode()
+            patch = json.dumps({'training': {'ascension': 0, 'cap': 64, 'samples': limit}}).encode()
+            with self.subTest(samples=limit):
+                if limit in (0, 1, 32, 128):
+                    store_v4(self.directory, body, 'latest')
+                    update_defaults(defaults, patch)
+                    self.assertEqual(read_defaults(defaults)['training']['samples'], limit)
+                else:
+                    with self.assertRaises(ValueError):
+                        store_v4(self.directory, body, 'latest')
+                    with self.assertRaises(ValueError):
+                        update_defaults(defaults, patch)
+
     def test_latest_keeps_one_boundary_snapshot(self):
         with self.assertRaises(ValueError):
             store_v4(self.directory, self.body(499), 'latest')
@@ -202,3 +220,22 @@ class V4CheckpointStoreTest(unittest.TestCase):
         ):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 update_defaults(path, json.dumps(bad).encode())
+
+    def test_train_trace_validation(self):
+        ck = json.loads(self.body(500))
+        ck['progress']['trainTrace'] = {
+            'points': [
+                {'start': 1, 'end': 100, 'reward': 1.5, 'floor': 12.3, 'wins': 0},
+                {'start': 101, 'end': 200, 'reward': 2.5, 'floor': 18.0, 'wins': 1},
+            ],
+            'pending': {'start': 201, 'n': 5, 'reward': 10.0, 'floor': 80.0, 'wins': 0},
+        }
+        self.assertEqual(store_v4(self.directory, json.dumps(ck).encode(), 'latest')['seq'], 500)
+        for bad_trace in (
+            {'points': [{'start': 1, 'end': 99, 'reward': 0, 'floor': 1, 'wins': 0}], 'pending': None},
+            {'points': [], 'pending': {'start': 1, 'n': 100, 'reward': 0, 'floor': 1, 'wins': 0}},
+            {'points': [], 'pending': {'start': 1, 'n': 2, 'reward': 0, 'floor': 1, 'wins': 3}},
+        ):
+            ck['progress']['trainTrace'] = bad_trace
+            with self.subTest(bad_trace=bad_trace), self.assertRaises(ValueError):
+                store_v4(self.directory, json.dumps(ck).encode(), 'latest')

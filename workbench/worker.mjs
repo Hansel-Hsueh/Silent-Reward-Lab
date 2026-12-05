@@ -135,7 +135,7 @@ async function handle({op,settings,ck:input,every,count,batched=false,performanc
       Object.assign(state.settings,training);
       if(scopeChanged){
         trainingChanged=true;
-        state.progress.train=[];state.progress.validation=[];best=null;
+        prog.resetHistory(state.progress);best=null;
       }
       msg='训练配置已应用。';break;
     }

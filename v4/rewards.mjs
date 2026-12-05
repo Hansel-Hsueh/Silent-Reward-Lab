@@ -1,5 +1,6 @@
 import schema from './reward-schema.json' with {type:'json'};
 import {defaults,names} from '../policy.mjs';
+import {resetHistory} from './progress.mjs';
 
 export const {baseCount,min,max}=schema;
 export const labels=[...names,...schema.extra.map(([,label])=>label)];
@@ -63,6 +64,6 @@ export function applyRecipe(state,cfg){
   if(recipe.every((weight,i)=>weight===state.settings.cfg[i]))return false;
   state.settings.cfg=recipe;
   // These aggregates carry rewards but not the underlying event counts; they cannot be rescored.
-  state.progress.train=[];state.progress.validation=[];
+  resetHistory(state.progress);
   return true;
 }

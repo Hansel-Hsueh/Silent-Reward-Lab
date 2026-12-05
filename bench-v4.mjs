@@ -10,13 +10,13 @@ import {presets,estimateStep} from './v4/shape.mjs';
 import {commit,fresh,run} from './v4/train.mjs';
 import {play} from './v4/batch.mjs';
 
-const [preset='standard',countText='18',capText='220',workerText='1',batchText='1']=process.argv.slice(2);
+const [preset='standard',countText='18',capText='220',workerText='1',batchText='1',samplesText='0']=process.argv.slice(2);
 const count=Number(countText),cap=Number(capText),widths=workerText.split(',').map(n=>workerCount(+n));
 const batch=batchSize(+batchText);
 if((!Object.hasOwn(presets,preset)&&preset!=='legacy')||!Number.isInteger(count)||count<1){
-  throw Error('node bench-v4.mjs [standard|compare|small|legacy] [局数] [步数上限] [路数,路数] [批大小]');
+  throw Error('node bench-v4.mjs [standard|compare|small|legacy] [局数] [步数上限] [路数,路数] [批大小] [每局反传步数：0 全步，1–128 抽样]');
 }
-const settings={ascension:0,cap,minibatch:batch,...(preset==='legacy'?{d:64}:{shape:presets[preset]})};
+const settings={ascension:0,cap,minibatch:batch,samples:Number(samplesText),...(preset==='legacy'?{d:64}:{shape:presets[preset]})};
 const module=await WebAssembly.compile(readFileSync(new URL('./sts-public.wasm',import.meta.url)));
 const call=await engine(module);
 const pool=new EpisodePool(()=>new WorkerAdapter(new URL('./rollout-worker.mjs',import.meta.url)));
@@ -43,7 +43,7 @@ try{
     }
     const ms=performance.now()-start;
     console.log(JSON.stringify({preset,count,cap,node:process.version,cores:availableParallelism(),
-      workers:Math.min(workers,batch),batch,steps,ms:Math.round(ms),stepsPerSecond:Math.round(steps*1000/ms),
+      workers:Math.min(workers,batch),batch,samples:settings.samples,steps,ms:Math.round(ms),stepsPerSecond:Math.round(steps*1000/ms),
       engineMs:Math.round(engineMs),rolloutMs:Math.round(rolloutMs),
       enginePercent:+(100*engineMs/rolloutMs).toFixed(1),referenceFMA:settings.shape&&estimateStep(settings.shape),
       updates:state.opt.t,digest:digest(state)}));
