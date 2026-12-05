@@ -1,0 +1,16 @@
+# Runtime checkpoints and experiment saves
+checkpoints/
+
+# Local persisted workbench preferences and file locks
+defaults.json
+v4-defaults.json
+*.lock
+.saving-*.part
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db

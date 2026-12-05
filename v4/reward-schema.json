@@ -1,0 +1,39 @@
+{
+  "baseCount": 11,
+  "min": -100,
+  "max": 100,
+  "extra": [
+    [
+      "cardGain",
+      "永久牌组每净增 1 张牌"
+    ],
+    [
+      "cardRemove",
+      "永久牌组每净减 1 张牌"
+    ],
+    [
+      "relicGain",
+      "每获得 1 件遗物"
+    ],
+    [
+      "goldGain",
+      "每净得 1 金币"
+    ],
+    [
+      "goldLoss",
+      "每净失 1 金币"
+    ],
+    [
+      "potionGain",
+      "每获得 1 瓶药水"
+    ],
+    [
+      "potionUse",
+      "每主动使用 1 瓶药水"
+    ],
+    [
+      "potionDiscard",
+      "每主动丢弃 1 瓶药水"
+    ]
+  ]
+}
