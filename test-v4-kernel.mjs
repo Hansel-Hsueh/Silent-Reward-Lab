@@ -83,7 +83,7 @@ function trial(opts){
   };
   const gradient=new Float64Array(state.model.w.length);
   const dirty=new Uint8Array(state.model.L.shape.bins);
-  const {frameSteps,obsSteps,replaySteps,engineMs,rolloutMs,...row}=rollout(
+  const {frameSteps,obsSteps,replaySteps,reforwardMs,retainedBytes,engineMs,rolloutMs,...row}=rollout(
     counted,state.model,state.settings,1,{train:true,gradient,dirty,measure:true,record:true,...opts}
   );
   return {row,gradient,dirty,starts,steps,frameSteps,obsSteps,replaySteps};

@@ -3,6 +3,21 @@ import {LaneUnavailable} from '../episode-pool.mjs';
 import {nextAuto} from '../autosave.mjs';
 import {FIXED_SEED} from './progress.mjs';
 import {BINS,E} from './model.mjs';
+import {trimLocalFrames} from './train.mjs';
+import {hostPoolMiB,laneBudgets,BASE_FRAME_BYTES} from './frame-budget.mjs';
+
+const lastChildLimit=new WeakMap();
+async function frameLimit(call,pool,workers,width,state,mode){
+  if(mode!=='train')return BASE_FRAME_BYTES;
+  const full=state.settings.samples===0;
+  const {local,child}=laneBudgets(full?await hostPoolMiB():192,workers);
+  const childLimit=full?child:Math.min(BASE_FRAME_BYTES,child);
+  if(lastChildLimit.get(pool)>childLimit)pool.trim(0); // retire idle lanes when downsizing
+  lastChildLimit.set(pool,childLimit);
+  const localLimit=full?local:Math.min(BASE_FRAME_BYTES,local);
+  trimLocalFrames(call,localLimit);
+  return width<=1?localLimit:childLimit;
+}
 
 export function boundarySize(state){
   const {seq,settings,progress}=state;
@@ -17,7 +32,7 @@ export function jobFor(state,mode,measure=false){
 }
 export async function play(call,module,pool,state,mode,count,workers,measure=false,{recover=false,simd=true}={}){
   const job=jobFor(state,mode,measure),width=Math.min(workers,count);
-  Object.assign(job.options,{frameBytes:Math.floor(192*1024*1024/width),simd});
+  Object.assign(job.options,{frameBytes:await frameLimit(call,pool,workers,width,state,mode),simd});
   // One episode per block. Reduction order depends only on the seed index.
   if(width<=1)return runLocal(call,job,count,1);
   try{return await pool.run(module,job,count,1,width)}

@@ -3,6 +3,7 @@ import {legacy as legacySpec,samples as sampleSpec,version} from './checkpoint-s
 import {create2,forwardLatentFrame} from './latent.mjs';
 import {Frame,FrozenCache} from './kernel.mjs';
 import {FramePool} from './frame-pool.mjs';
+import {BASE_FRAME_BYTES,MAX_FRAME_BYTES} from './frame-budget.mjs';
 import {withGradientArena} from './linear-simd.mjs';
 import {ObservationBudget} from './observation-budget.mjs';
 import {replayDecision} from './replay-log.mjs';
@@ -18,8 +19,9 @@ import {emptyProgress,FIXED_SEED,logTraining,restoreProgress} from './progress.m
 import {defaultRecipe,normalizeRecipe,rewardRules} from './rewards.mjs';
 
 const ONLY_ACTION=Float64Array.of(1);
-const FRAME_BYTES=24*1024*1024, OBS_BYTES=4*1024*1024;
+const OBS_BYTES=4*1024*1024;
 const engines=new WeakMap();
+export function trimLocalFrames(call,limit){engines.get(call)?.frames?.trim(limit,Infinity)}
 export function integer(n,lo,hi){
   if(!Number.isSafeInteger(n)||n<lo||n>hi)throw Error(`v4 整数须为 ${lo}–${hi}`);
   return n;
@@ -36,7 +38,8 @@ export function fresh(settings={}){
 // No weight mutation in a rollout. The same kernel serves local and pooled episodes.
 export function rollout(call,model,settings,seed,options={}){
   const {train=false,record=false,gradient=null,dirty=null,cache=true,retain=true,measure=false,simd=true}=options;
-  const budget=Math.max(0,Math.min(FRAME_BYTES,options.frameBytes??FRAME_BYTES));
+  const limit=train&&settings.samples===0?MAX_FRAME_BYTES:BASE_FRAME_BYTES;
+  const budget=Math.max(0,Math.min(limit,options.frameBytes??BASE_FRAME_BYTES));
   const obsBudget=Math.max(0,Math.min(OBS_BYTES,options.obsBytes??OBS_BYTES));
   const {L,w}=model,bins=L.shape?.bins??BINS,forward=L.shape?forwardLatentFrame:forwardLegacyFrame;
   let engine=engines.get(call),engineMs=0;
@@ -67,7 +70,7 @@ export function rollout(call,model,settings,seed,options={}){
   }
   // Keep a chronological prefix of tapes / encoded inputs for full coverage.
   // Once both budgets run out, only the remaining steps need a fresh encoding.
-  let retainedBytes=0,allowMore=retain&&budget>0,replayNeeded=false,frameSteps=0;
+  let reforwardMs=0,retainedBytes=0,allowMore=retain&&budget>0,replayNeeded=false,frameSteps=0;
   function remember(view,ctx){
     if(view.public_obs_rev!==1)throw Error('v4 requires public engine');
     const screen=view.obs.screen;
@@ -115,7 +118,12 @@ export function rollout(call,model,settings,seed,options={}){
       if(!train)return;
       const returns=discounted(rewards,settings.gamma);
       for(const sample of kept){
-        const frame=sample.frame??project(sample.obs,scratch,true);
+        let frame=sample.frame;
+        if(!frame){
+          const t=measure?performance.now():0;
+          frame=project(sample.obs,scratch,true);
+          if(measure)reforwardMs+=performance.now()-t;
+        }
         backprop(frame,sample.i,returns[sample.step]);
       }
       if(!replayNeeded)return;
@@ -141,7 +149,7 @@ export function rollout(call,model,settings,seed,options={}){
     });
     return {...result,decisions,samples:full?result.steps:kept.length,
       ...(measure?{engineMs,rolloutMs:performance.now()-started,
-        ...(full?{frameSteps,obsSteps:kept.length-frameSteps,replaySteps:result.steps-kept.length}:{})}:{})};
+        ...(full?{reforwardMs,retainedBytes,frameSteps,obsSteps:kept.length-frameSteps,replaySteps:result.steps-kept.length}:{})}:{})};
   }finally{
     scratch.forwardArena=null;
     for(const sample of kept)if(sample.frame)pool.put(sample.frame,budget,slots);

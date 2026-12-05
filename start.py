@@ -5,6 +5,7 @@ from functools import lru_cache
 import webbrowser
 import json
 from checkpoint_store import BEST_CHECK_BODY, atomic_write, read_json
+from frame_budget import training_cache_mib
 from v4_checkpoint_store import DEFAULT_RUN, MAX_V4_BODY, checked_run_name, check_v4_best, read_v4_latest, run_from_query, store_v4
 from v4_defaults import MAX_DEFAULTS_BODY, read_defaults, update_defaults
 from urllib.parse import urlsplit
@@ -22,7 +23,7 @@ WORKBENCH_MODULES = ('ui', 'worker', 'curve', 'reward-editor', 'replay', 'game-z
 V4_MODULES = (
     'adapter', 'train', 'model', 'features', 'map', 'events', 'encoder', 'latent', 'shape',
     'progress', 'cache', 'kernel', 'batch', 'rewards', 'optimizer', 'public-event', 'frame-pool',
-    'checkpoint-schema', 'observation-budget', 'linear-simd', 'linear-simd-bytes', 'replay-log', 'validation-replay',
+    'checkpoint-schema', 'observation-budget', 'frame-budget', 'linear-simd', 'linear-simd-bytes', 'replay-log', 'validation-replay',
 )
 for name in (*MODULES, *('workbench/' + module for module in WORKBENCH_MODULES), *('v4/' + module for module in V4_MODULES)):
     FILES[f'/{name}.mjs'] = (f'{name}.mjs', 'text/javascript; charset=utf-8')
@@ -121,6 +122,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         path = url.path
+        if path == '/api/v4/frame-budget':
+            if self.local_host() is None or self.headers.get('X-Reward-Lab') != 'v4-frame-budget':
+                return self.json_reply(403, {'error': '仅允许本地工作台查询'})
+            return self.json_reply(200, {'poolMiB': training_cache_mib()})
         if path == '/api/v4/latest':
             if self.local_host() is None or self.headers.get('X-Reward-Lab') != 'v4-checkpoint':
                 return self.json_reply(403, {'error': '仅允许本地工作台读取 latest'})
