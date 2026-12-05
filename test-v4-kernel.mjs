@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {engine} from './engine.mjs';
 import {Frame,logitsBuffer} from './v4/kernel.mjs';
-import {simdAvailable,useSIMD} from './v4/linear-simd.mjs';
+import {simdAvailable,useSIMD,withGradientArena} from './v4/linear-simd.mjs';
 import {fresh,rollout} from './v4/train.mjs';
 import {presets} from './v4/shape.mjs';
 
@@ -38,6 +38,7 @@ function projection(mode,{count,k,n,alias=false,tanh=false}){
 function bytes(v){return new Uint8Array(v.buffer,v.byteOffset,v.byteLength)}
 for(const dims of [
   {count:9,k:33,n:87},{count:11,k:41,n:61,tanh:true},{count:8,k:33,n:87,tanh:true,alias:true},
+  {count:8,k:32,n:32},{count:9,k:40,n:41,tanh:true},{count:11,k:24,n:49,alias:true},
   {count:1,k:17,n:9,tanh:true},{count:7,k:96,n:1}
 ]){
   const ref=projection('scalar',dims);
@@ -50,6 +51,26 @@ for(const dims of [
   }
 }
 assert.equal(useSIMD(9,33,87),simdAvailable);
+
+// Scoped dW write-back must not leak partial results after an exception or
+// reuse the snapshot when the same weight array changes between episodes.
+if(simdAvailable){
+  const w=new Float32Array(33).fill(.25),target=new Float64Array(33).fill(.5);
+  const before=target.slice();
+  assert.throws(()=>withGradientArena(true,w,target,arena=>{
+    arena.prepare({v:new Float64Array(3),used:3,refs:new Int32Array(0),refsUsed:0});
+    arena.dw.fill(42);
+    assert.equal(withGradientArena(true,w,target,inner=>inner),null);
+    throw Error('stop this episode');
+  }),/stop this episode/);
+  assert.deepEqual(target,before);
+  w.fill(-.75);
+  withGradientArena(true,w,target,arena=>{
+    arena.prepare({v:new Float64Array(16384),used:16384,refs:new Int32Array(4),refsUsed:4});
+    assert.deepEqual(arena.w,w);assert.deepEqual(arena.dw,before);arena.dw[3]+=1;
+  });
+  before[3]+=1;assert.deepEqual(target,before);
+}
 
 const call=await engine(readFileSync(new URL('./sts-public.wasm',import.meta.url)));
 const state=fresh({shape:presets.small,ascension:0,cap:72});

@@ -3,6 +3,7 @@ import {legacy as legacySpec,samples as sampleSpec,version} from './checkpoint-s
 import {create2,forwardLatentFrame} from './latent.mjs';
 import {Frame,FrozenCache} from './kernel.mjs';
 import {FramePool} from './frame-pool.mjs';
+import {withGradientArena} from './linear-simd.mjs';
 import {ObservationBudget} from './observation-budget.mjs';
 import {replayDecision} from './replay-log.mjs';
 import {FeatureCodec} from './features.mjs';
@@ -53,11 +54,15 @@ export function rollout(call,model,settings,seed,options={}){
   const choices=full?new Uint32Array(settings.cap):null;
   const observations=full&&obsBudget>0?new ObservationBudget(obsBudget):null;
   if(train)pool.trim(retain?budget:0,slots);
-  scratch.simd=simd;
+  let arena=null;
+  function project(obs,frame,keep){
+    frame.simd=simd;frame.forwardArena=arena;
+    return forward(model,obs,frame,keep,frozen);
+  }
   function backprop(frame,i,ret){
     const delta=ret-frame.value;
     frame.grad=scratch.grad;
-    frame.reverse(gradient,i,Math.max(-12,Math.min(12,delta)),.5*Math.max(-2,Math.min(2,delta)),dirty);
+    frame.reverse(gradient,i,Math.max(-12,Math.min(12,delta)),.5*Math.max(-2,Math.min(2,delta)),dirty,arena);
     scratch.grad=frame.grad;
   }
   // Keep a chronological prefix of tapes / encoded inputs for full coverage.
@@ -83,8 +88,7 @@ export function rollout(call,model,settings,seed,options={}){
       const obs=(needForward||keep&&(!full||observations))?encode(view,ctx):null;
       let p=ONLY_ACTION,value;
       if(needForward){
-        const frame=retained??scratch;frame.simd=simd;
-        forward(model,obs,frame,!!retained,frozen);
+        const frame=project(obs,retained??scratch,!!retained);
         p=frame.probs;value=frame.value;
       }else if(!obs)remember(view,ctx);
       let i=0;
@@ -111,7 +115,7 @@ export function rollout(call,model,settings,seed,options={}){
       if(!train)return;
       const returns=discounted(rewards,settings.gamma);
       for(const sample of kept){
-        const frame=sample.frame??forward(model,sample.obs,scratch,true,frozen);
+        const frame=sample.frame??project(sample.obs,scratch,true);
         backprop(frame,sample.i,returns[sample.step]);
       }
       if(!replayNeeded)return;
@@ -121,7 +125,7 @@ export function rollout(call,model,settings,seed,options={}){
           const i=choices[step];
           if(step>=returns.length||i>=view.legal.length)throw Error('全步反传：动作回放不一致');
           if(step<kept.length)remember(view,replayCtx);
-          else backprop(forward(model,encode(view,replayCtx),scratch,true,frozen),i,returns[step]);
+          else backprop(project(encode(view,replayCtx),scratch,true),i,returns[step]);
           return {i};
         },
         transition(){}
@@ -131,11 +135,15 @@ export function rollout(call,model,settings,seed,options={}){
     }
   };
   try{
-    const result=episode(stepCall,w,seed,settings.cfg,{...settings,train,record,agent,rewardRules,describeDecision:replayDecision});
+    const result=withGradientArena(train&&simd,w,gradient,ctx=>{
+      arena=ctx;
+      return episode(stepCall,w,seed,settings.cfg,{...settings,train,record,agent,rewardRules,describeDecision:replayDecision});
+    });
     return {...result,decisions,samples:full?result.steps:kept.length,
       ...(measure?{engineMs,rolloutMs:performance.now()-started,
         ...(full?{frameSteps,obsSteps:kept.length-frameSteps,replaySteps:result.steps-kept.length}:{})}:{})};
   }finally{
+    scratch.forwardArena=null;
     for(const sample of kept)if(sample.frame)pool.put(sample.frame,budget,slots);
   }
 }

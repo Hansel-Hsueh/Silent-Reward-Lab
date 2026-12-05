@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as tmp:
         os.environ.get('CLANG', 'clang'), '--target=wasm32', '-O3', '-msimd128',
         '-ffreestanding', '-fno-fast-math', '-ffp-contract=off', '-nostdlib', '-Wl,--no-entry',
         '-Wl,--strip-all', '-Wl,--export=__heap_base', '-Wl,--export=linear_forward',
-        '-Wl,--export=linear_reverse', '-Wl,-z,stack-size=0',
+        '-Wl,--export=linear_reverse', '-Wl,--export=reverse_one', '-Wl,-z,stack-size=0',
         str(HERE / 'linear.c'), '-o', str(wasm),
     ], check=True)
     lines = textwrap.wrap(base64.b64encode(wasm.read_bytes()).decode('ascii'), 96)

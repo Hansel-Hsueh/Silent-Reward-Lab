@@ -12,7 +12,27 @@ void linear_forward(const double *x, const float *w, double *y, double *pack,
             wasm_v128_store(pack+4*t, wasm_f64x2_make(a[t], b[t]));
             wasm_v128_store(pack+4*t+2, wasm_f64x2_make(c[t], d[t]));
         }
-        for (int j = 0; j < n; ++j) {
+        // Two output rows reuse each packed input load. Four independent
+        // accumulation chains hide add latency without reassociating any dot.
+        int j = 0;
+        for (; j+1 < n; j += 2) {
+            const float *row = w+j*k;
+            v128_t ab0 = wasm_f64x2_splat(0), cd0 = ab0, ab1 = ab0, cd1 = ab0;
+            for (int t = 0; t < k; ++t) {
+                v128_t ab = wasm_v128_load(pack+4*t), cd = wasm_v128_load(pack+4*t+2);
+                v128_t w0 = wasm_f64x2_splat((double)row[t]);
+                v128_t w1 = wasm_f64x2_splat((double)row[k+t]);
+                ab0 = wasm_f64x2_add(ab0, wasm_f64x2_mul(w0, ab));
+                cd0 = wasm_f64x2_add(cd0, wasm_f64x2_mul(w0, cd));
+                ab1 = wasm_f64x2_add(ab1, wasm_f64x2_mul(w1, ab));
+                cd1 = wasm_f64x2_add(cd1, wasm_f64x2_mul(w1, cd));
+            }
+            wasm_v128_store(out+j, wasm_i64x2_shuffle(ab0, ab1, 0, 2));
+            wasm_v128_store(out+n+j, wasm_i64x2_shuffle(ab0, ab1, 1, 3));
+            wasm_v128_store(out+2*n+j, wasm_i64x2_shuffle(cd0, cd1, 0, 2));
+            wasm_v128_store(out+3*n+j, wasm_i64x2_shuffle(cd0, cd1, 1, 3));
+        }
+        if (j < n) {
             const float *row = w+j*k;
             v128_t ab = wasm_f64x2_splat(0), cd = ab;
             for (int t = 0; t < k; ++t) {
@@ -52,12 +72,81 @@ void linear_forward(const double *x, const float *w, double *y, double *pack,
     }
 }
 
+// A scalar projection is common in sparse embeddings and the route DAG.
+void reverse_one(const double *restrict a, const float *restrict w, const double *restrict z,
+                 double *restrict ga, double *restrict dw, int k, int n) {
+    for (int j = 0; j < n; ++j) {
+        const double u = z[j];
+        const float *row = w+j*k;
+        double *dr = dw+j*k;
+        for (int t = 0; t < k; ++t) {
+            ga[t] += u*row[t];
+            dr[t] += u*a[t];
+        }
+    }
+}
+
+// For wider batches keep a tile of dW in registers across all tokens, and
+// dX across all output rows. Only valid for mutually disjoint x/dx rows.
+// The descending token and ascending output-row reductions remain unchanged.
+static void reverse_tiles(const double *x, const float *w, const double *z, double *dx,
+                          double *dw, const int *refs, int count, int k, int n) {
+    for (int j = 0; j < n; ++j) {
+        for (int t = 0; t < k; t += 8) {
+            double *dr = dw+j*k+t;
+            v128_t a = wasm_v128_load(dr), b = wasm_v128_load(dr+2);
+            v128_t c = wasm_v128_load(dr+4), d = wasm_v128_load(dr+6);
+            for (int i = count-1; i >= 0; --i) {
+                const double *v = x+refs[i]+t;
+                v128_t u = wasm_f64x2_splat(z[i*n+j]);
+                a = wasm_f64x2_add(a, wasm_f64x2_mul(u, wasm_v128_load(v)));
+                b = wasm_f64x2_add(b, wasm_f64x2_mul(u, wasm_v128_load(v+2)));
+                c = wasm_f64x2_add(c, wasm_f64x2_mul(u, wasm_v128_load(v+4)));
+                d = wasm_f64x2_add(d, wasm_f64x2_mul(u, wasm_v128_load(v+6)));
+            }
+            wasm_v128_store(dr,a); wasm_v128_store(dr+2,b);
+            wasm_v128_store(dr+4,c); wasm_v128_store(dr+6,d);
+        }
+    }
+    for (int i = 0; i < count; i += 2) {
+        // For an odd tail both lanes compute the same value; store it just once.
+        int other = i+1 < count ? i+1 : i;
+        for (int t = 0; t < k; t += 8) {
+            double *a = dx+refs[i]+t, *b = dx+refs[other]+t;
+            v128_t ga[4], gb[4];
+            #pragma clang loop unroll(full)
+            for (int l = 0; l < 4; ++l) {
+                ga[l] = wasm_v128_load(a+2*l); gb[l] = wasm_v128_load(b+2*l);
+            }
+            for (int j = 0; j < n; ++j) {
+                const float *row = w+j*k+t;
+                v128_t u = wasm_f64x2_splat(z[i*n+j]), v = wasm_f64x2_splat(z[other*n+j]);
+                #pragma clang loop unroll(full)
+                for (int l = 0; l < 4; ++l) {
+                    v128_t weight = wasm_f64x2_promote_low_f32x4(wasm_v128_load64_zero(row+2*l));
+                    ga[l] = wasm_f64x2_add(ga[l], wasm_f64x2_mul(u, weight));
+                    gb[l] = wasm_f64x2_add(gb[l], wasm_f64x2_mul(v, weight));
+                }
+            }
+            #pragma clang loop unroll(full)
+            for (int l = 0; l < 4; ++l) {
+                wasm_v128_store(a+2*l,ga[l]);
+                if (other != i) wasm_v128_store(b+2*l,gb[l]);
+            }
+        }
+    }
+}
+
 void linear_reverse(const double *x, const float *w, const double *z, double *dx,
-                    double *dw, int count, int k, int n) {
+                    double *dw, const int *refs, int count, int k, int n, int disjoint) {
+    if (disjoint && k%8 == 0 && count >= 8 && n >= 16) {
+        reverse_tiles(x,w,z,dx,dw,refs,count,k,n);
+        return;
+    }
     int i = count-1;
-    for (; i >= 3; i -= 4) {
-        const double *a = x+i*k, *b = a-k, *c = b-k, *d = c-k;
-        double *ga = dx+i*k, *gb = ga-k, *gc = gb-k, *gd = gc-k;
+    for (; disjoint && i >= 3; i -= 4) {
+        const double *a = x+refs[i], *b = x+refs[i-1], *c = x+refs[i-2], *d = x+refs[i-3];
+        double *ga = dx+refs[i], *gb = dx+refs[i-1], *gc = dx+refs[i-2], *gd = dx+refs[i-3];
         for (int j = 0; j < n; ++j) {
             const double *out = z+i*n+j;
             const float *row = w+j*k;
@@ -86,17 +175,7 @@ void linear_reverse(const double *x, const float *w, const double *z, double *dx
             }
         }
     }
-    for (; i >= 0; --i) {
-        const double *a = x+i*k;
-        double *ga = dx+i*k;
-        for (int j = 0; j < n; ++j) {
-            const double u = z[i*n+j];
-            const float *row = w+j*k;
-            double *dr = dw+j*k;
-            for (int t = 0; t < k; ++t) {
-                ga[t] += u*row[t];
-                dr[t] += u*a[t];
-            }
-        }
-    }
+    // Repeated/overlapping input ranges and the tail must visit tokens in order.
+    for (; i >= 0; --i)
+        reverse_one(x+refs[i], w, z+i*n, dx+refs[i], dw, k, n);
 }

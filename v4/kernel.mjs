@@ -1,16 +1,20 @@
 // Indexed, reusable Float64 arenas. Each reverse record is eight integers, not a closure.
 import {RingCache} from './cache.mjs';
 import {sameRow} from './features.mjs';
-import {useSIMD,forwardSIMD,reverseSIMD} from './linear-simd.mjs';
+import {useSIMD,forwardSIMD,withGradientArena} from './linear-simd.mjs';
 
 const EMBED=1, LINEAR=2, MERGE=3, GATE=4, COPY_PARAM=5, ATTEND=6, SINGLE=7, LINEAR_BATCH=8, PAIR_BATCH=9;
-const TANH=1, DISJOINT=2, SIMD=4;
+const TANH=1, DISJOINT=2;
 const RECORD=8;
 const EMPTY_GRAD=new Float64Array(0);
-function grow(buffer,size){
+function grow(buffer,size,pooled=false){
   if(buffer.length>=size)return buffer;
+  // Pooled activation vectors dominate the retention budget. Above 64 KiB,
+  // round a 1.25x growth to pages instead of keeping nearly 2x slack. Small
+  // buffers and the one reusable scratch frame still grow geometrically by 2.
   let n=Math.max(128,buffer.length*2);
-  while(n<size)n*=2;
+  if(pooled&&size>=8192)n=Math.ceil(Math.max(size,buffer.length*1.25)/1024)*1024;
+  else while(n<size)n*=2;
   const out=new buffer.constructor(n);out.set(buffer);return out;
 }
 
@@ -61,8 +65,8 @@ function linearReverse(g,v,w,refs,target,xs,count,p,k,n,y,disjoint){
 }
 
 export class Frame {
-  constructor(simd=true){
-    this.simd=simd;
+  constructor(simd=true,pooled=false){
+    this.simd=simd;this.pooled=pooled;this.forwardArena=null;
     this.v=new Float64Array(0);this.grad=new Float64Array(0);
     this.refs=new Int32Array(0);this.tape=new Int32Array(0);this.scales=new Float64Array(0);
     this.rows=[];this.routes=new Map();this.logits=new Int32Array(0);this.pBuffer=new Float64Array(0);
@@ -73,14 +77,14 @@ export class Frame {
   }
   release(){
     this.reset(null,false);
-    this.grad=EMPTY_GRAD;this.probs=null;
+    this.grad=EMPTY_GRAD;this.probs=null;this.forwardArena=null;
   }
   bytes(){
     return this.v.byteLength+this.refs.byteLength+this.tape.byteLength+this.scales.byteLength+
       this.logits.byteLength+this.pBuffer.byteLength;
   }
   vector(n){
-    const at=this.used;this.used+=n;this.v=grow(this.v,this.used);return at;
+    const at=this.used;this.used+=n;this.v=grow(this.v,this.used,this.pooled);return at;
   }
   list(n){
     const at=this.refsUsed;this.refsUsed+=n;this.refs=grow(this.refs,this.refsUsed);return at;
@@ -132,10 +136,10 @@ export class Frame {
       }
     }
     const simd=this.simd&&w instanceof Float32Array&&useSIMD(count,k,n);
-    if(simd)forwardSIMD(v,w,refs,xs,count,p,k,n,dest);
+    if(simd)forwardSIMD(v,w,refs,xs,count,p,k,n,dest,this.forwardArena);
     else linearForward(v,w,refs,xs,count,p,k,n,dest);
     if(tanh)for(let i=dest;i<dest+count*n;i++)v[i]=Math.tanh(0+v[i]);
-    this.add(LINEAR_BATCH,dest,n,xs,p,k,count,(tanh?TANH:0)|(disjoint?DISJOINT:0)|(simd?SIMD:0));
+    this.add(LINEAR_BATCH,dest,n,xs,p,k,count,(tanh?TANH:0)|(disjoint?DISJOINT:0));
     return ys;
   }
   pairBatch(as,bs,count,n){
@@ -199,9 +203,20 @@ export class Frame {
     for(let i=0;i<count;i++)p[i]/=sum;
     this.probs=p;this.valueAt=value;this.bias=bias;this.value=this.v[value]+this.w[bias];
   }
-  reverse(target,i,adv,critic,dirty){
+  reverse(target,i,adv,critic,dirty,arena){
     if(!this.record)throw Error('inference frame');
-    const g=this.grad=grow(this.grad,this.used),v=this.v,w=this.w,t=this.tape,refs=this.refs,p=this.probs;
+    if(arena===undefined&&this.simd){
+      // Standalone callers can inspect frame.grad; never expose a WASM view
+      // that the next frame (or memory.grow) would invalidate.
+      return withGradientArena(true,this.w,target,ctx=>{
+        this.reverse(target,i,adv,critic,dirty,ctx);
+        if(ctx){this.grad=grow(this.grad,this.used);this.grad.set(ctx.g)}
+      });
+    }
+    arena?.prepare(this);
+    const g=arena?.g??(this.grad=grow(this.grad,this.used)),v=arena?.v??this.v,w=arena?.w??this.w;
+    const refs=arena?.refs??this.refs,t=this.tape,p=this.probs;
+    if(arena)target=arena.dw;
     g.fill(0,0,this.used);
     for(let j=0;j<p.length;j++)g[this.logits[j]]=adv*(+(i===j)-p[j]);
     g[this.valueAt]=critic;target[this.bias]+=critic;
@@ -219,6 +234,7 @@ export class Frame {
           break;
         }
         case LINEAR:
+          if(arena){arena.one(a,b,c,n,y);break}
           for(let j=0;j<n;j++){
             const z=g[y+j],base=b+j*c;
             for(let k=0;k<c;k++){g[a+k]+=z*w[base+k];target[base+k]+=z*v[a+k]}
@@ -228,7 +244,7 @@ export class Frame {
           if(e&TANH)for(let k=y;k<y+d*n;k++){
             const out=v[k];g[k]=0+g[k]*(1-out*out);
           }
-          if((e&(SIMD|DISJOINT))===(SIMD|DISJOINT))reverseSIMD(g,v,w,refs,target,a,d,b,c,n,y);
+          if(arena)arena.batch(a,b,c,n,y,d,e&DISJOINT);
           else linearReverse(g,v,w,refs,target,a,d,b,c,n,y,e&DISJOINT);
           break;
         case PAIR_BATCH:

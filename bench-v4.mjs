@@ -48,7 +48,7 @@ try{
     }
     const ms=performance.now()-start;
     console.log(JSON.stringify({preset,count,cap,node:process.version,cores:availableParallelism(),
-      workers:Math.min(workers,batch),batch,samples:settings.samples,kernel:simd&&simdAvailable&&preset!=='legacy'?'simd':'js',
+      workers:Math.min(workers,batch),batch,samples:settings.samples,kernel:simd&&simdAvailable?'simd':'js',
       steps,ms:Math.round(ms),stepsPerSecond:Math.round(steps*1000/ms),
       ...(settings.samples===0?{frameSteps,obsSteps,replaySteps}:{}),
       engineMs:Math.round(engineMs),rolloutMs:Math.round(rolloutMs),

@@ -9,7 +9,7 @@ export class FramePool {
   }
   take(){
     const frame=this.idle.pop();
-    if(!frame)return new Frame();
+    if(!frame)return new Frame(true,true);
     this.bytes-=frame.bytes();return frame;
   }
   put(frame,limit,slots){
