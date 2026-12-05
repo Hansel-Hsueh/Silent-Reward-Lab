@@ -2,15 +2,13 @@
 import {rng} from '../policy.mjs';
 import {Frame,inputBank,queryInput,duplicate,logitsBuffer,result} from './kernel.mjs';
 
-export const MODEL='silent-v4/object-ac.1',BINS=2048,E=16;
+import {legacy,parameterLayout} from './checkpoint-schema.mjs';
+
+export const {id:MODEL,bins:BINS,e:E}=legacy;
 export function layout(d=64){
-  if(![32,64].includes(d))throw Error('v4 d_model 必须是 32 或 64');
-  const h=d/2,L={d,h,size:0};
-  const take=n=>{const at=L.size;L.size+=n;return at};
-  L.table=take(BINS*E);L.obj=take(d*E);L.act=take(d*E);L.role=take(d*E);
-  L.walk=take(d);L.fly=take(d);L.query=take(d);L.context=take(d);L.value=take(d);L.bias=take(1);
-  L.heads=Array.from({length:2},()=>({q:take(h*d),kv:take(h*d),out:take(h),bind:take(d)}));
-  return L;
+  if(!legacy.widths.includes(d))throw Error(`v4 d_model 必须是 ${legacy.widths.join(' 或 ')}`);
+  const h=d/2;
+  return {d,h,...parameterLayout(legacy.layout,{d,h,bins:BINS,e:E})};
 }
 export function create(d=64,seed=41){
   const L=layout(d),rand=rng(seed);

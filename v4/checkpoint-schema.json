@@ -1,0 +1,76 @@
+{
+  "version": 4,
+  "maxParams": 1500000,
+  "samples": {"min": 0, "max": 128, "fresh": 0, "legacy": 32},
+  "legacy": {
+    "id": "silent-v4/object-ac.1", "bins": 2048, "e": 16, "widths": [32, 64],
+    "layout": {
+      "table": ["bins", "e"],
+      "obj": ["d", "e"], "act": ["d", "e"], "role": ["d", "e"],
+      "walk": ["d"], "fly": ["d"], "query": ["d"], "context": ["d"],
+      "value": ["d"], "bias": [1],
+      "heads": {"repeat": 2, "layout": {
+        "q": ["h", "d"], "kv": ["h", "d"], "out": ["h"], "bind": ["d"]
+      }}
+    }
+  },
+  "latent": {
+    "id": "silent-v4/latent-ac.2",
+    "fields": {
+      "bins": ["特征桶数", 1024, 8192],
+      "e": ["特征嵌入维度", 8, 64],
+      "d": ["对象 / 主干宽度", 16, 192],
+      "slots": ["局面摘要数", 1, 8],
+      "depth": ["主干深度（读入 + 读回轮数）", 1, 3],
+      "heads": ["主干注意力头数", 1, 8],
+      "ff": ["主干前馈宽度", 16, 384],
+      "h": ["分支宽度", 8, 128],
+      "branchDepth": ["分支深度", 1, 3],
+      "branchHeads": ["分支注意力头数", 1, 8]
+    },
+    "standard": {"bins": 2048, "e": 32, "d": 96, "slots": 4, "depth": 1, "heads": 4,
+      "ff": 160, "h": 64, "branchDepth": 1, "branchHeads": 2},
+    "layout": {
+      "table": ["bins", "e"],
+      "obj": ["e", "d"], "act": ["e", "d"], "role": ["e", "d"],
+      "walk": ["d"], "fly": ["d"], "slots": ["slots", "d"],
+      "blocks": {"repeat": "depth", "layout": {
+        "read": {"q": ["d", "d"], "k": ["d", "d"], "v": ["d", "d"], "o": ["d", "d"]},
+        "write": {"q": ["d", "d"], "k": ["d", "d"], "v": ["d", "d"], "o": ["d", "d"]},
+        "up": ["ff", "d"], "down": ["d", "ff"]
+      }},
+      "value": ["d"], "bias": [1],
+      "branches": {"repeat": 2, "layout": {
+        "bind": ["d"],
+        "layers": {"repeat": "branchDepth", "input": ["d", "h"], "layout": {
+          "q": ["h", "input"], "kv": ["h", "d"]
+        }},
+        "out": ["h"]
+      }}
+    }
+  },
+  "progress": {
+    "latestEvery": 500, "verifyEvery": 100, "verifyCount": 8,
+    "maxInterval": 1000000, "maxVerifyCount": 256, "historyLimit": 200,
+    "fixedSeed": 800000, "seedStride": 2,
+    "traceBlock": 100, "traceHorizon": 5000,
+    "rows": {
+      "train": {
+        "seq": ["int", 1, "seq"], "floor": ["number", 0, 10000],
+        "reward": ["number", -1e15, 1e15], "win": ["int", 0, 1]
+      },
+      "validation": {
+        "seq": ["int", 0, "seq"], "n": ["int", 1, "maxVerifyCount"],
+        "floor": ["number", 0, 10000], "reward": ["number", -1e15, 1e15], "wins": ["int", 0, "n"]
+      },
+      "tracePoint": {
+        "start": ["int", 1, "seq"], "end": ["int", 1, "seq"],
+        "reward": ["number", -1e15, 1e15], "floor": ["number", 0, 10000], "wins": ["int", 0, "traceBlock"]
+      },
+      "tracePending": {
+        "start": ["int", 1, "seq"], "n": ["int", 1, "maxPending"],
+        "reward": ["number", -1e17, 1e17], "floor": ["number", 0, 1000000], "wins": ["int", 0, "n"]
+      }
+    }
+  }
+}

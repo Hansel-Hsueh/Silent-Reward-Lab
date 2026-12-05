@@ -47,7 +47,7 @@ export function rng(seed){let x=seed>>>0;return ()=>{x=(Math.imul(x,1664525)+101
 function rewardMenu(v){return v.obs.screen.type==='rewards'?JSON.stringify([v.obs.act,v.obs.floor,v.obs.screen.items,v.obs.deck.length,v.obs.hp,v.obs.gold,v.obs.relics,v.obs.potions]):null}
 export function episode(call,w,seed,cfg,options={}){
  const {train=false,record=false,cap=DEFAULT_CAP,gamma=DEFAULT_GAMMA,lr,gradient=null,
-  agent=null,inspectStep=-1,actionSeed=seed,ascension=20,rewardRules=null}=options;
+  agent=null,inspectStep=-1,actionSeed=seed,ascension=20,rewardRules=null,describeDecision=null}=options;
  checkAscension(ascension);checkCap(cap);
  cfg=rewardRules?rewardRules.normalize(cfg):rewardConfig(cfg);
  const flat=flatFloors(cfg),random=rng(actionSeed^0x18fdb),log=[];
@@ -83,7 +83,7 @@ export function episode(call,w,seed,cfg,options={}){
   for(let k=0;k<e.length;k++)counts[k]+=e[k];
   agent.transition(v,chosen,b,r);
   if(record)log.push({...extra,floor:v.obs.floor,hp:v.obs.hp,action:view.legal[i].label,prob:p[i],r,e,
-   choices:view.legal.length});
+   choices:view.legal.length,...describeDecision?.(v,allowed,p,idx)});
   v=b;
  }
  if(train)agent.finish();

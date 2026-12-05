@@ -11,16 +11,18 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent
 FILES = {'/': ('workbench/index.html', 'text/html; charset=utf-8')}
 FILES['/v4/'] = FILES['/']
-FILES['/v4/reward-schema.json'] = ('v4/reward-schema.json', 'application/json; charset=utf-8')
+for schema in ('reward-schema', 'checkpoint-schema'):
+    FILES[f'/v4/{schema}.json'] = (f'v4/{schema}.json', 'application/json; charset=utf-8')
 FILES['/sts-public.wasm'] = ('sts-public.wasm', 'application/wasm')
 MODULES = (
     'policy', 'engine', 'tensor-codec', 'autosave', 'batching', 'rollouts', 'episode-pool',
     'rollout-worker', 'recipe-stepper', 'model-binding', 'sim-public/events', 'sim-public/catalog',
 )
-WORKBENCH_MODULES = ('ui', 'worker', 'curve', 'reward-editor')
+WORKBENCH_MODULES = ('ui', 'worker', 'curve', 'reward-editor', 'replay', 'game-zh')
 V4_MODULES = (
     'adapter', 'train', 'model', 'features', 'map', 'events', 'encoder', 'latent', 'shape',
     'progress', 'cache', 'kernel', 'batch', 'rewards', 'optimizer', 'public-event', 'frame-pool',
+    'checkpoint-schema', 'observation-budget', 'linear-simd', 'linear-simd-bytes', 'replay-log', 'validation-replay',
 )
 for name in (*MODULES, *('workbench/' + module for module in WORKBENCH_MODULES), *('v4/' + module for module in V4_MODULES)):
     FILES[f'/{name}.mjs'] = (f'{name}.mjs', 'text/javascript; charset=utf-8')

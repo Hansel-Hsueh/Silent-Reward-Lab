@@ -1,8 +1,10 @@
 // Indexed, reusable Float64 arenas. Each reverse record is eight integers, not a closure.
 import {RingCache} from './cache.mjs';
 import {sameRow} from './features.mjs';
+import {useSIMD,forwardSIMD,reverseSIMD} from './linear-simd.mjs';
 
-const EMBED=1, LINEAR=2, MERGE=3, GATE=4, COPY_PARAM=5, ATTEND=6, SINGLE=7, LINEAR_BATCH=8;
+const EMBED=1, LINEAR=2, MERGE=3, GATE=4, COPY_PARAM=5, ATTEND=6, SINGLE=7, LINEAR_BATCH=8, PAIR_BATCH=9;
+const TANH=1, DISJOINT=2, SIMD=4;
 const RECORD=8;
 const EMPTY_GRAD=new Float64Array(0);
 function grow(buffer,size){
@@ -12,8 +14,55 @@ function grow(buffer,size){
   const out=new buffer.constructor(n);out.set(buffer);return out;
 }
 
+function linearForward(v,w,refs,xs,count,p,k,n,dest){
+  let i=0;
+  for(;i+3<count;i+=4){
+    const a=refs[xs+i],b=refs[xs+i+1],c=refs[xs+i+2],d=refs[xs+i+3],out=dest+i*n;
+    for(let j=0;j<n;j++){
+      const weight=p+j*k;
+      let s0=0,s1=0,s2=0,s3=0;
+      for(let t=0;t<k;t++){
+        const z=w[weight+t];
+        s0+=z*v[a+t];s1+=z*v[b+t];s2+=z*v[c+t];s3+=z*v[d+t];
+      }
+      v[out+j]=s0;v[out+n+j]=s1;v[out+2*n+j]=s2;v[out+3*n+j]=s3;
+    }
+  }
+  for(;i<count;i++){
+    const x=refs[xs+i],out=dest+i*n;
+    for(let j=0;j<n;j++){
+      const weight=p+j*k;let sum=0;
+      for(let t=0;t<k;t++)sum+=w[weight+t]*v[x+t];
+      v[out+j]=sum;
+    }
+  }
+}
+
+function linearReverse(g,v,w,refs,target,xs,count,p,k,n,y,disjoint){
+  let i=count-1;
+  if(disjoint)for(;i>=3;i-=4){
+    const a=refs[xs+i],b=refs[xs+i-1],c=refs[xs+i-2],d=refs[xs+i-3],out=y+i*n;
+    for(let j=0;j<n;j++){
+      const base=p+j*k,z0=g[out+j],z1=g[out-n+j],z2=g[out-2*n+j],z3=g[out-3*n+j];
+      for(let t=0;t<k;t++){
+        const at=base+t,weight=w[at];
+        g[a+t]+=z0*weight;g[b+t]+=z1*weight;g[c+t]+=z2*weight;g[d+t]+=z3*weight;
+        target[at]=(((target[at]+z0*v[a+t])+z1*v[b+t])+z2*v[c+t])+z3*v[d+t];
+      }
+    }
+  }
+  for(;i>=0;i--){
+    const x=refs[xs+i],out=y+i*n;
+    for(let j=0;j<n;j++){
+      const z=g[out+j],base=p+j*k;
+      for(let t=0;t<k;t++){g[x+t]+=z*w[base+t];target[base+t]+=z*v[x+t]}
+    }
+  }
+}
+
 export class Frame {
-  constructor(){
+  constructor(simd=true){
+    this.simd=simd;
     this.v=new Float64Array(0);this.grad=new Float64Array(0);
     this.refs=new Int32Array(0);this.tape=new Int32Array(0);this.scales=new Float64Array(0);
     this.rows=[];this.routes=new Map();this.logits=new Int32Array(0);this.pBuffer=new Float64Array(0);
@@ -69,33 +118,33 @@ export class Frame {
     this.add(LINEAR,y,n,x,p,k);
     return y;
   }
-  // Four independent ascending dot products share each weight load. The tape
-  // stores one record for the batch; reverse visits tokens in scalar tape order.
-  linearBatch(xs,count,p,k,n){
+  // Reverse chunks are safe only on disjoint inputs. In the latent model
+  // recorded inputs are distinct, ascending vectors. Aliases use scalar reverse.
+  linearBatch(xs,count,p,k,n,tanh=false){
     const ys=this.list(count),dest=this.vector(count*n),v=this.v,w=this.w,refs=this.refs;
-    for(let i=0;i<count;i++)refs[ys+i]=dest+i*n;
-    let i=0;
-    for(;i+3<count;i+=4){
-      const a=refs[xs+i],b=refs[xs+i+1],c=refs[xs+i+2],d=refs[xs+i+3],out=dest+i*n;
-      for(let j=0;j<n;j++){
-        const weight=p+j*k;
-        let s0=0,s1=0,s2=0,s3=0;
-        for(let t=0;t<k;t++){
-          const z=w[weight+t];
-          s0+=z*v[a+t];s1+=z*v[b+t];s2+=z*v[c+t];s3+=z*v[d+t];
-        }
-        v[out+j]=s0;v[out+n+j]=s1;v[out+2*n+j]=s2;v[out+3*n+j]=s3;
+    let disjoint=true,end=0;
+    for(let i=0;i<count;i++){
+      refs[ys+i]=dest+i*n;
+      if(this.record){
+        const x=refs[xs+i];
+        if(x<end)disjoint=false;
+        end=x+k;
       }
     }
-    for(;i<count;i++){
-      const x=refs[xs+i],out=dest+i*n;
-      for(let j=0;j<n;j++){
-        let sum=0;
-        for(let t=0;t<k;t++)sum+=w[p+j*k+t]*v[x+t];
-        v[out+j]=sum;
-      }
+    const simd=this.simd&&w instanceof Float32Array&&useSIMD(count,k,n);
+    if(simd)forwardSIMD(v,w,refs,xs,count,p,k,n,dest);
+    else linearForward(v,w,refs,xs,count,p,k,n,dest);
+    if(tanh)for(let i=dest;i<dest+count*n;i++)v[i]=Math.tanh(0+v[i]);
+    this.add(LINEAR_BATCH,dest,n,xs,p,k,count,(tanh?TANH:0)|(disjoint?DISJOINT:0)|(simd?SIMD:0));
+    return ys;
+  }
+  pairBatch(as,bs,count,n){
+    const ys=this.list(count),dest=this.vector(count*n),v=this.v,refs=this.refs;
+    for(let i=0;i<count;i++){
+      const a=refs[as+i],b=refs[bs+i],y=refs[ys+i]=dest+i*n;
+      for(let k=0;k<n;k++)v[y+k]=Math.tanh((0+v[a+k])+v[b+k]);
     }
-    this.add(LINEAR_BATCH,dest,n,xs,p,k,count);
+    this.add(PAIR_BATCH,dest,n,as,bs,count);
     return ys;
   }
   merge(xs,count,n,scale=1,tanh=true,stored){
@@ -176,18 +225,37 @@ export class Frame {
           }
           break;
         case LINEAR_BATCH:
-          for(let token=d-1;token>=0;token--){
-            const x=refs[a+token],out=y+token*n;
-            for(let j=0;j<n;j++){
-              const z=g[out+j],base=b+j*c;
-              for(let k=0;k<c;k++){g[x+k]+=z*w[base+k];target[base+k]+=z*v[x+k]}
+          if(e&TANH)for(let k=y;k<y+d*n;k++){
+            const out=v[k];g[k]=0+g[k]*(1-out*out);
+          }
+          if((e&(SIMD|DISJOINT))===(SIMD|DISJOINT))reverseSIMD(g,v,w,refs,target,a,d,b,c,n,y);
+          else linearReverse(g,v,w,refs,target,a,d,b,c,n,y,e&DISJOINT);
+          break;
+        case PAIR_BATCH:
+          for(let i=c-1;i>=0;i--){
+            const x0=refs[a+i],x1=refs[b+i],out=y+i*n;
+            for(let k=0;k<n;k++){
+              const h=v[out+k],z=g[out+k]*(1-h*h);
+              g[x0+k]+=z;g[x1+k]+=z;
             }
           }
           break;
         case MERGE:
-          for(let j=0;j<b;j++){
-            const x=refs[a+j];
-            for(let k=0;k<n;k++)g[x+k]+=scale*g[y+k]*(c?1-v[y+k]**2:1);
+          if(b===1||b===2){
+            const x0=refs[a],x1=refs[a+1];
+            for(let k=0;k<n;k++){
+              const h=v[y+k],z=(scale*g[y+k])*(c?1-h*h:1);
+              g[x0+k]+=z;if(b===2)g[x1+k]+=z;
+            }
+          }else{
+            // The output adjoints are not used again. Compute the derivative
+            // once, while preserving the scale * g * derivative grouping.
+            for(let k=0;k<n;k++){
+              const h=v[y+k];g[y+k]=(scale*g[y+k])*(c?1-h*h:1);
+            }
+            for(let j=0;j<b;j++){
+              const x=refs[a+j];for(let k=0;k<n;k++)g[x+k]+=g[y+k];
+            }
           }
           break;
         case GATE:
@@ -222,9 +290,10 @@ export class Frame {
 export class FrozenCache {
   constructor(){
     this.base=new RingCache(1024);this.role=new RingCache(512);this.action=new RingCache(512);
-    this.routes=new RingCache(768);this.act=null;
+    // Route DAG nodes are keyed by identity and never reused for another act.
+    // Keeping the bounded ring across acts also serves stored observations.
+    this.routes=new RingCache(768);
   }
-  enter(act){if(act!==this.act){this.routes.clear();this.act=act}}
 }
 
 export function code(frame,L,row,offset,bank){

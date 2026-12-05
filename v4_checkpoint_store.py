@@ -21,17 +21,15 @@ RESERVED_RUN_NAMES = {'con', 'prn', 'aux', 'nul'} | {
 _REWARDS = json.loads((Path(__file__).parent / 'v4' / 'reward-schema.json').read_text(encoding='utf-8'))
 BASE_REWARDS = _REWARDS['baseCount']
 REWARD_LENGTHS = (BASE_REWARDS, BASE_REWARDS + len(_REWARDS['extra']))
-DEFAULT_LATEST_EVERY = 500
-DEFAULT_VERIFY_COUNT = 8
-MAX_VERIFY_COUNT = 256
-MAX_INTERVAL = 1_000_000
-MAX_PARAMS = 1_500_000
+_SCHEMA = json.loads((Path(__file__).parent / 'v4' / 'checkpoint-schema.json').read_text(encoding='utf-8'))
+_LEGACY, _LATENT, SAMPLES, _PROGRESS = (_SCHEMA[k] for k in ('legacy', 'latent', 'samples', 'progress'))
+LATENT_MODEL = _LATENT['id']
+DEFAULT_LATEST_EVERY, DEFAULT_VERIFY_COUNT, MAX_VERIFY_COUNT, MAX_INTERVAL = (
+    _PROGRESS[k] for k in ('latestEvery', 'verifyCount', 'maxVerifyCount', 'maxInterval')
+)
+TRACE_BLOCK, TRACE_HORIZON = _PROGRESS['traceBlock'], _PROGRESS['traceHorizon']
+MAX_PARAMS = _SCHEMA['maxParams']
 MAX_V4_BODY = 16 * MAX_PARAMS + 512 * 1024  # three base64 float32 tensors + metadata
-LATENT_FIELDS = {
-    'bins': (1024, 8192), 'e': (8, 64), 'd': (16, 192), 'slots': (1, 8),
-    'depth': (1, 3), 'heads': (1, 8), 'ff': (16, 384), 'h': (8, 128),
-    'branchDepth': (1, 3), 'branchHeads': (1, 8),
-}
 
 
 def checked_run_name(run):
@@ -84,36 +82,66 @@ def number(x, lo, hi):
     return type(x) in (int, float) and lo <= x <= hi
 
 
+def resolve(value, scope):
+    return scope[value] if isinstance(value, str) else value
+
+
+def layout_size(tree, dims):
+    if isinstance(tree, list):
+        n = 1
+        for factor in tree:
+            n *= resolve(factor, dims)
+        return n
+    if 'repeat' in tree:
+        inputs = tree.get('input')
+        return sum(layout_size(tree['layout'], dims if inputs is None else {
+            **dims, 'input': resolve(inputs[i > 0], dims)
+        }) for i in range(resolve(tree['repeat'], dims)))
+    return sum(layout_size(child, dims) for child in tree.values())
+
+
 def net_size(ck):
-    """Mirror v4/model.mjs and v4/shape.mjs, without starting a JS runtime."""
+    """Evaluate the same tensor layout used for JS offsets, without starting a JS runtime."""
     model, shape, d = ck.get('model'), ck.get('shape'), ck.get('d')
-    if model == 'silent-v4/object-ac.1' and type(d) is int and d in (32, 64) and shape is None:
-        h = d // 2
-        return 2048*16 + 3*16*d + 5*d + 1 + 2*(2*h*d + h + d)
-    if (model != 'silent-v4/latent-ac.2' or not isinstance(shape, dict) or shape.keys() != LATENT_FIELDS.keys()
-            or not all(integer(shape[k], *limits) for k, limits in LATENT_FIELDS.items()) or shape['d'] != d
-            or type(d) is not int):
+    if model == _LEGACY['id'] and type(d) is int and d in _LEGACY['widths'] and shape is None:
+        return layout_size(_LEGACY['layout'], dict(d=d, h=d//2, bins=_LEGACY['bins'], e=_LEGACY['e']))
+    fields = _LATENT['fields']
+    if (model != LATENT_MODEL or not isinstance(shape, dict) or shape.keys() != fields.keys()
+            or not all(integer(shape[k], lo, hi) for k, (_, lo, hi) in fields.items())
+            or type(d) is not int or shape['d'] != d):
         raise ValueError('无效的 v4 网络结构')
-    h, e = shape['h'], shape['e']
-    if d % shape['heads'] or h % shape['branchHeads']:
+    if d % shape['heads'] or shape['h'] % shape['branchHeads']:
         raise ValueError('v4 注意力宽度与头数不匹配')
-    n = (shape['bins']*e + 3*d*e + (shape['slots'] + 3)*d + 1
-         + shape['depth']*(8*d*d + 2*d*shape['ff'])
-         + 2*(d + h + 2*h*d + (shape['branchDepth']-1)*(h*h + h*d)))
+    n = layout_size(_LATENT['layout'], shape)
     if n > MAX_PARAMS:
         raise ValueError('v4 网络过大')
     return n
 
 
+def valid_progress_row(kind, row, seq):
+    if not isinstance(row, dict):
+        return False
+    scope = dict(seq=seq, n=row.get('n'), maxVerifyCount=MAX_VERIFY_COUNT, traceBlock=TRACE_BLOCK,
+                 maxPending=TRACE_BLOCK-1)
+    for key, (dtype, lo, hi) in _PROGRESS['rows'][kind].items():
+        high = resolve(hi, scope)
+        if type(high) not in (int, float) or not (integer if dtype == 'int' else number)(
+            row.get(key), resolve(lo, scope), high
+        ):
+            return False
+    return True
+
+
 def checked_header(ck):
-    if not integer(ck.get('v'), 4, 4) or not integer(ck.get('seq'), 0, 10**9):
+    v = _SCHEMA['version']
+    if not integer(ck.get('v'), v, v) or not integer(ck.get('seq'), 0, 10**9):
         raise ValueError('无效的 v4 检查点版本或局数')
     seq = ck['seq']
     updates, settings = ck.get('updates', seq), ck.get('settings')
     if (not isinstance(settings, dict) or not integer(settings.get('ascension'), 0, 20)
             or not integer(settings.get('cap'), 1, 10_000)
             or not number(settings.get('gamma'), 0, 1) or not number(settings.get('lr'), 1e-8, 1)
-            or not integer(settings.get('samples', 32), 0, 128)
+            or not integer(settings.get('samples', SAMPLES['legacy']), SAMPLES['min'], SAMPLES['max'])
             or not integer(settings.get('minibatch', 1), 1, 64)
             or not isinstance(settings.get('cfg'), list) or len(settings['cfg']) not in REWARD_LENGTHS
             or not all(number(x, _REWARDS['min'], _REWARDS['max']) for x in settings['cfg'])
@@ -157,44 +185,30 @@ def checked_body(body, kind):
             raise ValueError('无效浮点参数')
     for key in ('train', 'validation'):
         rows = p.get(key)
-        train = key == 'train'
-        if not isinstance(rows, list) or len(rows) > 200:
+        if not isinstance(rows, list) or len(rows) > _PROGRESS['historyLimit']:
             raise ValueError('v4 近期轨迹长度无效')
-        last = 0 if train else -1
+        last = -1
         for row in rows:
-            if (not isinstance(row, dict) or not integer(row.get('seq'), last + 1, seq)
-                    or not number(row.get('reward'), -1e15, 1e15) or not number(row.get('floor'), 0, 10_000)):
-                raise ValueError('v4 近期轨迹记录无效')
-            n = row.get('n')
-            valid = integer(row.get('win'), 0, 1) if train else (
-                integer(n, 1, MAX_VERIFY_COUNT) and integer(row.get('wins'), 0, n)
-            )
-            if not valid:
+            if not valid_progress_row(key, row, seq) or row['seq'] <= last:
                 raise ValueError('v4 近期轨迹记录无效')
             last = row['seq']
     if 'trainTrace' in p:
         trace = p['trainTrace']
-        if not isinstance(trace, dict) or not isinstance(trace.get('points'), list) or len(trace['points']) > 50:
+        if (not isinstance(trace, dict) or not isinstance(trace.get('points'), list)
+                or len(trace['points']) > TRACE_HORIZON//TRACE_BLOCK or 'pending' not in trace):
             raise ValueError('v4 百局训练轨迹无效')
         prev_end = 0
         for bucket in trace['points']:
-            if (not isinstance(bucket, dict) or not integer(bucket.get('start'), prev_end + 1, seq)
-                    or bucket.get('start') <= seq - 5000
-                    or bucket.get('end') != bucket['start'] + 99 or bucket['end'] > seq
-                    or not number(bucket.get('reward'), -1e15, 1e15)
-                    or not number(bucket.get('floor'), 0, 10_000)
-                    or not integer(bucket.get('wins'), 0, 100)):
+            if (not valid_progress_row('tracePoint', bucket, seq) or bucket['start'] <= prev_end
+                    or bucket['start'] <= seq - TRACE_HORIZON or bucket['end'] != bucket['start'] + TRACE_BLOCK - 1):
                 raise ValueError('v4 百局训练轨迹记录无效')
             prev_end = bucket['end']
-        pending = trace.get('pending')
-        if pending is not None:
-            if (not isinstance(pending, dict) or not integer(pending.get('start'), prev_end + 1, seq)
-                    or not integer(pending.get('n'), 1, 99)
-                    or pending['start'] + pending['n'] - 1 > seq
-                    or not number(pending.get('reward'), -1e17, 1e17)
-                    or not number(pending.get('floor'), 0, 1_000_000)
-                    or not integer(pending.get('wins'), 0, pending['n'])):
-                raise ValueError('v4 百局训练轨迹待完成组无效')
+        pending = trace['pending']
+        if pending is not None and (
+            not valid_progress_row('tracePending', pending, seq) or pending['start'] <= prev_end
+            or pending['start'] + pending['n'] - 1 > seq
+        ):
+            raise ValueError('v4 百局训练轨迹待完成组无效')
     if kind == 'best':
         point = p['validation'][-1] if p['validation'] else None
         if not point or point['seq'] != seq or point['n'] != verify_count:
@@ -229,7 +243,7 @@ def best_v4(directory, display_dir, ck, point, body=None):
     cfg = s['cfg'] if any(s['cfg'][BASE_REWARDS:]) else s['cfg'][:BASE_REWARDS]
     scope = [
         ck['model'], ck['d'], ck.get('shape'), cfg, s['cap'], s['gamma'], s['ascension'],
-        [800000, 2, point['n']],
+        [_PROGRESS['fixedSeed'], _PROGRESS['seedStride'], point['n']],
     ]
     group = hashlib.sha256(json.dumps(scope, sort_keys=True, separators=(',', ':')).encode()).hexdigest()[:20]
     return best_receipt(directory, f'best-{group}.json', display_dir, seq, point['reward'],

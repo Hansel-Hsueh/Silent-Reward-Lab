@@ -1,8 +1,10 @@
 // Checkpoints retain only bounded windows; evaluations never enter training traces.
-export const DEFAULT_LATEST_EVERY=500, DEFAULT_VERIFY_EVERY=100;
-export const FIXED_SEED=800000, DEFAULT_VERIFY_COUNT=8, MAX_VERIFY_COUNT=256, HISTORY_LIMIT=200;
-export const TRACE_BLOCK=100, TRACE_HORIZON=5000, TRACE_MAX_POINTS=TRACE_HORIZON/TRACE_BLOCK;
-const MAX_INTERVAL=1_000_000;
+import {progress as spec,checkedProgressRow} from './checkpoint-schema.mjs';
+
+export const {latestEvery:DEFAULT_LATEST_EVERY,verifyEvery:DEFAULT_VERIFY_EVERY,verifyCount:DEFAULT_VERIFY_COUNT,
+  fixedSeed:FIXED_SEED,seedStride:SEED_STRIDE,maxVerifyCount:MAX_VERIFY_COUNT,historyLimit:HISTORY_LIMIT,
+  traceBlock:TRACE_BLOCK,traceHorizon:TRACE_HORIZON,maxInterval:MAX_INTERVAL}=spec;
+export const TRACE_MAX_POINTS=Math.floor(TRACE_HORIZON/TRACE_BLOCK);
 
 function interval(n,label){
   if(!Number.isInteger(n)||n<0||n>MAX_INTERVAL)throw Error(`${label}须为 0–${MAX_INTERVAL} 的整数`);
@@ -60,22 +62,16 @@ function restoreTrainTrace(raw,seq,trainRows){
   const err=()=>{throw Error('v4 检查点中的百局训练轨迹无效')};
   if(!raw||!Array.isArray(raw.points)||raw.points.length>TRACE_MAX_POINTS)err();
   let prevEnd=0;
-  const points=raw.points.map(b=>{
-    if(!b||!Number.isSafeInteger(b.start)||b.start<=prevEnd||b.start<=seq-TRACE_HORIZON||
-      b.end!==b.start+TRACE_BLOCK-1||b.end>seq||!Number.isFinite(b.reward)||Math.abs(b.reward)>1e15||
-      !Number.isFinite(b.floor)||b.floor<0||b.floor>10000||
-      !Number.isInteger(b.wins)||b.wins<0||b.wins>TRACE_BLOCK)err();
+  const points=raw.points.map(row=>{
+    const b=checkedProgressRow('tracePoint',row,seq);
+    if(!b||b.start<=prevEnd||b.start<=seq-TRACE_HORIZON||b.end!==b.start+TRACE_BLOCK-1)err();
     prevEnd=b.end;
-    return {start:b.start,end:b.end,reward:b.reward,floor:b.floor,wins:b.wins};
+    return b;
   });
   let pending=null;
   if(raw.pending!==null){
-    const b=raw.pending;
-    if(!b||!Number.isSafeInteger(b.start)||b.start<=prevEnd||!Number.isInteger(b.n)||
-      b.n<1||b.n>=TRACE_BLOCK||b.start+b.n-1>seq||!Number.isFinite(b.reward)||Math.abs(b.reward)>1e15*TRACE_BLOCK||
-      !Number.isFinite(b.floor)||b.floor<0||b.floor>10000*TRACE_BLOCK||
-      !Number.isInteger(b.wins)||b.wins<0||b.wins>b.n)err();
-    pending={start:b.start,n:b.n,reward:b.reward,floor:b.floor,wins:b.wins};
+    pending=checkedProgressRow('tracePending',raw.pending,seq);
+    if(!pending||pending.start<=prevEnd||pending.start+pending.n-1>seq)err();
   }
   return {points,pending};
 }
@@ -83,18 +79,17 @@ export function restoreProgress(raw,seq){
   if(raw===undefined)return emptyProgress(); // older v4 checkpoints have no trajectory
   const err=()=>{throw Error('v4 检查点中的近期轨迹无效')};
   if(!raw||!Number.isInteger(raw.verifyEvery))err();
-  function series(list,evaluation){
-    if(!Array.isArray(list)||list.length>HISTORY_LIMIT)err();let prev=evaluation?-1:0;
-    return list.map(p=>{
-      if(!p||!Number.isSafeInteger(p.seq)||p.seq<=prev||p.seq>seq||!Number.isFinite(p.floor)||
-        p.floor<0||p.floor>10000||!Number.isFinite(p.reward)||Math.abs(p.reward)>1e15)err();
-      prev=p.seq;const {floor,reward}=p;
-      if(!evaluation){if(p.win!==0&&p.win!==1)err();return {seq:prev,floor,reward,win:p.win}}
-      if(!validCount(p.n)||!Number.isInteger(p.wins)||p.wins<0||p.wins>p.n)err();
-      return {seq:prev,n:p.n,floor,reward,wins:p.wins};
+  function series(key){
+    const list=raw[key];
+    if(!Array.isArray(list)||list.length>HISTORY_LIMIT)err();let prev=-1;
+    return list.map(row=>{
+      const p=checkedProgressRow(key,row,seq);
+      if(!p||p.seq<=prev)err();
+      prev=p.seq;
+      return p;
     });
   }
-  const train=series(raw.train,false),validation=series(raw.validation,true);
+  const train=series('train'),validation=series('validation');
   return {
     latestEvery:checkLatestEvery(raw.latestEvery),verifyEvery:checkVerifyEvery(raw.verifyEvery),
     verifyCount:checkVerifyCount(raw.verifyCount),train,validation,

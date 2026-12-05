@@ -34,12 +34,8 @@ function cross(frame,queries,nq,source,ns,weights,d,heads){
     const read=frame.attention(frame.refs[q+i],keys,values,ns,d,heads);
     frame.refs[reads+i]=read;
   }
-  const projected=frame.linearBatch(reads,nq,weights.o,d,d),out=frame.list(nq);
-  for(let i=0;i<nq;i++){
-    const updated=frame.pair(frame.refs[queries+i],frame.refs[projected+i],d);
-    frame.refs[out+i]=updated;
-  }
-  return out;
+  const projected=frame.linearBatch(reads,nq,weights.o,d,d);
+  return frame.pairBatch(queries,projected,nq,d);
 }
 
 export function forwardLatentFrame(model,x,frame,keep=false,cache){
@@ -52,41 +48,33 @@ export function forwardLatentFrame(model,x,frame,keep=false,cache){
   for(const block of L.blocks){
     summaries=cross(frame,summaries,slots,objects,n,block.read,d,heads);
     const contextual=cross(frame,objects,n,summaries,slots,block.write,d,heads);
-    const up=frame.linearBatch(contextual,n,block.up,d,ff),hidden=frame.list(n);
-    for(let i=0;i<n;i++){
-      const act=frame.one(frame.refs[up+i],ff);frame.refs[hidden+i]=act;
-    }
+    const hidden=frame.linearBatch(contextual,n,block.up,d,ff,true);
     const down=frame.linearBatch(hidden,n,block.down,ff,d);
-    objects=frame.list(n);
-    for(let i=0;i<n;i++){
-      const updated=frame.pair(frame.refs[contextual+i],frame.refs[down+i],d);
-      frame.refs[objects+i]=updated;
-    }
+    objects=frame.pairBatch(contextual,down,n,d);
   }
   const value=frame.linear(frame.refs[objects],L.value,d,1),branch=L.branches[+(x.branch==='combat')];
-  const unique=frame.list(count);let actions=frame.list(count);
+  const unique=frame.list(count);let actions=frame.list(count),nq=0;
   for(let i=0;i<count;i++){
-    const prior=keep?-1:duplicate(x,i);frame.refs[unique+i]=prior;
-    const input=prior<0?queryInput(frame,L,x.actions[i],objects,branch.bind,cache):frame.refs[actions+prior];
-    frame.refs[actions+i]=input;
+    const prior=keep?-1:duplicate(x,i);
+    if(prior>=0)frame.refs[unique+i]=frame.refs[unique+prior];
+    else{
+      const input=queryInput(frame,L,x.actions[i],objects,branch.bind,cache);
+      frame.refs[unique+i]=nq;frame.refs[actions+nq++]=input;
+    }
   }
   let width=d;
   for(const layer of branch.layers){
-    const bank=frame.linearBatch(objects,n,layer.kv,d,h),next=frame.list(count);
-    for(let i=0;i<count;i++){
-      const prior=frame.refs[unique+i];
-      if(prior>=0){frame.refs[next+i]=frame.refs[next+prior];continue}
-      const q=frame.linear(frame.refs[actions+i],layer.q,width,h);
-      const read=frame.attention(q,bank,bank,n,h,branchHeads);
-      const readout=frame.pair(q,read,h);frame.refs[next+i]=readout;
+    const bank=frame.linearBatch(objects,n,layer.kv,d,h);
+    const queries=frame.linearBatch(actions,nq,layer.q,width,h),reads=frame.list(nq);
+    for(let i=0;i<nq;i++){
+      const read=frame.attention(frame.refs[queries+i],bank,bank,n,h,branchHeads);
+      frame.refs[reads+i]=read;
     }
-    actions=next;width=h;
+    actions=frame.pairBatch(queries,reads,nq,h);width=h;
   }
+  const scores=frame.linearBatch(actions,nq,branch.out,h,1);
   logitsBuffer(frame,count);
-  for(let i=0;i<count;i++){
-    const prior=frame.refs[unique+i];
-    frame.logits[i]=prior<0?frame.linear(frame.refs[actions+i],branch.out,h,1):frame.logits[prior];
-  }
+  for(let i=0;i<count;i++)frame.logits[i]=frame.refs[scores+frame.refs[unique+i]];
   frame.output(count,value,L.bias);
   return frame;
 }

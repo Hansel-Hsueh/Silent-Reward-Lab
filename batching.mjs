@@ -1,4 +1,5 @@
 export const MAX_WORKERS=16,MAX_MINIBATCH=64,DEFAULT_MINIBATCH=8;
+export const defaultWorkers=(hardware,available=true)=>available?Math.min(8,hardware||2):1;
 export function workerCount(n=1){
  if(!Number.isInteger(n)||n<1||n>MAX_WORKERS)throw Error('并行路数须为 1–16 的整数');
  return n;

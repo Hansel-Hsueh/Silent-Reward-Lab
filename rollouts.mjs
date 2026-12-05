@@ -3,6 +3,7 @@
 import {rollout} from './v4/train.mjs';
 import {layout as layout1} from './v4/model.mjs';
 import {layout2} from './v4/shape.mjs';
+import {SEED_STRIDE} from './v4/progress.mjs';
 
 export const engineIndex=()=>1;
 
@@ -21,9 +22,9 @@ export function playBlock(call,job,start,count,gradient,dirty){
   clearBlock(gradient,dirty,sparse);
   const L=options.shape?layout2(options.shape):layout1(options.d),model={w,L};
   for(let i=start;i<start+count;i++){
-    const seed=train?1+2*(seq+i):options.seed+2*i;
+    const seed=train?1+2*(seq+i):options.seed+SEED_STRIDE*i;
     rows.push(rollout(call,model,options.settings,seed,{
-      train,gradient,dirty,record:!train&&i===0,measure:options.measure,frameBytes:options.frameBytes
+      train,gradient,dirty,record:!train&&i===0,measure:options.measure,frameBytes:options.frameBytes,simd:options.simd
     }));
   }
   return rows;

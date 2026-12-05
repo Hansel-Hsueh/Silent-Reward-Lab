@@ -1,7 +1,7 @@
 import {checkAscension,checkCap,checkGamma,checkLR} from '../policy.mjs';
 import {engine} from '../engine.mjs';
 import {dueAuto} from '../autosave.mjs';
-import {batchSize,workerCount} from '../batching.mjs';
+import {batchSize,defaultWorkers,workerCount} from '../batching.mjs';
 import {EpisodePool} from '../episode-pool.mjs';
 import {model} from '../model-binding.mjs';
 
@@ -10,8 +10,9 @@ const wasm=fetch('/sts-public.wasm').then(r=>{
 }).then(WebAssembly.compile);
 const ready=wasm.then(engine),pool=new EpisodePool();
 const {apiBase,defaultsHeader,checkpointHeaderName,rewards,progress:prog}=model;
-let workers=typeof Worker==='undefined'?1:Math.min(4,navigator.hardwareConcurrency||2);
-let state,latest=null,best=null,saveError='',startupWarning='',laneWarning='';
+const builtinWorkers=defaultWorkers(navigator.hardwareConcurrency,typeof Worker!=='undefined');
+let workers=builtinWorkers;
+let state,latest=null,best=null,saveError='',startupWarning='',laneWarning='',playback=null,replayId=0;
 let defaults={};
 
 async function preferences(patch){
@@ -42,7 +43,7 @@ async function initialize(){
     if(defaults.performance)workers=typeof Worker==='undefined'?1:workerCount(defaults.performance.workers);
     state=newState(defaults.network);
   }catch(e){
-    defaults={};state=newState();startupWarning='未能读取默认配置，暂用内置配置：'+e.message;
+    defaults={};workers=builtinWorkers;state=newState();startupWarning='未能读取默认配置，暂用内置配置：'+e.message;
   }
 }
 
@@ -88,7 +89,7 @@ async function flushSaves(){
 }
 
 async function episodes(call,module,mode,count){
-  const result=await model.play(call,module,pool,state,mode,count,laneWarning?1:workers,false,true);
+  const result=await model.play(call,module,pool,state,mode,count,laneWarning?1:workers,false,{recover:true});
   if(result.fallback){
     laneWarning=result.fallback+'；本批已在单路完成，重新应用并行设置可重试。';
   }
@@ -97,15 +98,16 @@ async function episodes(call,module,mode,count){
 async function validate(call,module){
   const {rows}=await episodes(call,module,'eval',state.progress.verifyCount);
   prog.logValidation(state.progress,state.seq,rows);pending.add('best');
-  return rows[0].log;
+  playback=new model.ValidationReplay(state,rows,++replayId);
+  return {replaySet:playback.summary,replay:playback.at(call,0)};
 }
 
-function replace(next){state=next;pending.clear();best=null;saveError=''}
+function replace(next){state=next;pending.clear();best=null;saveError='';playback=null}
 
-async function handle({op,settings,ck:input,every,count,batched=false,performance:perf,cfg,display}){
+async function handle({op,settings,ck:input,every,count,batched=false,performance:perf,cfg,display,index,id}){
   const call=await ready,module=await wasm;
   if(!state)await initialize();
-  let ck,replay,bill,timing=null,rewardChanged=false,trainingChanged=false,msg='',warning='';
+  let ck,replay,replaySet,bill,timing=null,rewardChanged=false,trainingChanged=false,msg='',warning='';
   const affectsSave=[
     'train','eval','latest-settings','refresh-latest','verify-settings',
     'performance','reward-settings','training-settings'
@@ -135,7 +137,7 @@ async function handle({op,settings,ck:input,every,count,batched=false,performanc
       Object.assign(state.settings,training);
       if(scopeChanged){
         trainingChanged=true;
-        prog.resetHistory(state.progress);best=null;
+        prog.resetHistory(state.progress);best=null;playback=null;
       }
       msg='训练配置已应用。';break;
     }
@@ -143,7 +145,7 @@ async function handle({op,settings,ck:input,every,count,batched=false,performanc
       const recipe=rewards.normalizeRecipe(cfg);
       await preferences({reward:{cfg:recipe,display}});
       rewardChanged=rewards.applyRecipe(state,recipe);
-      if(rewardChanged){best=null;msg='新奖励配方已应用。'}
+      if(rewardChanged){best=null;playback=null;msg='新奖励配方已应用。'}
       break;
     }
     case 'performance':{
@@ -184,11 +186,15 @@ async function handle({op,settings,ck:input,every,count,batched=false,performanc
         `${last.stop}，奖励 ${last.total.toFixed(2)}`;
       if(dueAuto(state.seq,state.progress.latestEvery))pending.add('latest');
       if(dueAuto(state.seq,state.progress.verifyEvery)){
-        try{replay=await validate(call,module)}catch(e){warning='自动验证失败：'+e.message}
+        try{({replaySet,replay}=await validate(call,module))}catch(e){warning='自动验证失败：'+e.message}
       }
       break;
     }
-    case 'eval':replay=await validate(call,module);break;
+    case 'eval':({replaySet,replay}=await validate(call,module));break;
+    case 'replay':{
+      if(!playback)throw Error('请先运行固定验证');
+      postMessage({op,replay:playback.at(call,index,id)});return;
+    }
     case 'retry':break;
     default:throw Error('未知操作');
   }
@@ -196,7 +202,7 @@ async function handle({op,settings,ck:input,every,count,batched=false,performanc
   if(['train','eval','refresh-latest','retry'].includes(op))await flushSaves();
   postMessage({
     op,seq:state.seq,d:state.model.L.d,shape:state.model.L.shape??null,n:state.model.L.size,
-    s:state.settings,progress:state.progress,workers,updates:state.opt.t,msg,ck,replay,bill,timing,
+    s:state.settings,progress:state.progress,workers,updates:state.opt.t,msg,ck,replaySet,replay,bill,timing,
     rewardChanged,latest,best,saveError,warning,rewardDefault:defaults.reward,trainingChanged,laneWarning
   });
 }

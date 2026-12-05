@@ -46,7 +46,27 @@ small,p{color:#a9c0b5;margin:.35em 0}
 .curve:empty{display:none}
 #runDirectory,#latestState,#bestState,#evalResult,#evalSchedule{margin:.35em 0;overflow-wrap:anywhere}
 #runName{width:min(100%,14em)}
-#step{width:100%}
+#step{width:100%;padding:0}
+.replay-nav label{flex:1;min-width:9em}
+.replay-hud,.replay-tiles{display:flex;flex-wrap:wrap;gap:.45rem;margin:.45rem 0}
+.replay-chip{display:inline-flex;gap:.45rem;padding:.2rem .55rem;border:1px solid #456455;border-radius:.4em;background:#1b322a}
+.replay-chip.hp{color:#ffd0b7}.replay-chip.energy{color:#d5f39d}.replay-chip.block{color:#b8e4ff}.replay-chip.gold{color:#ffdc91}
+.replay-tile{display:grid;min-width:6.5rem;padding:.45rem .55rem;border:1px solid #527b68;border-radius:.45rem;background:#1b322a}
+.replay-tile span,.replay-tile small{font-size:.85rem}.replay-tile small{margin:0}
+.replay-card{background:#223b2e}.replay-intent{color:#ffdc91}
+#review h4{margin:.5rem 0 .25rem}
+#move{padding:.55rem .7rem;background:#244737;border-radius:.45rem;font-variant-numeric:tabular-nums}
+.replay-table{max-height:28rem;overflow:auto;border:1px solid #456455;border-radius:.45rem}
+.replay-table table{width:100%;table-layout:fixed;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}
+.replay-table th{position:sticky;top:0;background:#1b322a}
+.replay-table :is(th,td){padding:.35rem .45rem;overflow-wrap:anywhere;border-bottom:1px solid #314d42}
+.replay-table :is(th,td):first-child{width:3em}
+.replay-table :is(th,td):last-child{width:4.3em}
+.replay-table :is(th,td):nth-child(3){width:6em}
+.replay-table td small{display:block;margin:0}
+.replay-prob{text-align:right}
+.replay-chosen{background:#244737;font-weight:650}
+.replay-excluded{color:#a9c0b5}
 @media(max-width:48rem){
  body{display:block}
  .rail{position:static;height:auto;overflow:visible;gap:.5rem;padding:.75rem 1rem;border-right:0;border-bottom:1px solid #314d42}
@@ -107,8 +127,8 @@ small,p{color:#a9c0b5;margin:.35em 0}
  </fieldset>
  <fieldset><legend>并行与批次</legend>
   <div class="row">
-   <label>并行路数 <input id="workers" type="number" min="1" max="16" step="1" value="4"></label>
-   <label>每次更新局数 <input id="minibatch" type="number" min="1" max="64" step="1" value="8"></label>
+   <label>并行路数 <input id="workers" type="number" min="1" max="16" step="1" value="8"></label>
+   <label>每次更新局数 <input id="minibatch" type="number" min="1" max="64" step="1" value="16"></label>
    <button id="applyPerf">应用</button>
   </div>
   <output id="perfState"></output>
@@ -157,10 +177,25 @@ small,p{color:#a9c0b5;margin:.35em 0}
   <svg id="valCurve" class="curve" viewBox="0 0 600 150" role="img" aria-label="近期验证轨迹"></svg>
  </fieldset>
  <section id="review" hidden>
-  <h3>种子 800000 · 决策回看</h3>
+  <h3>决策回看</h3>
+  <div class="row"><label>验证种子 <select id="replaySeed"></select></label></div>
   <p id="replayWhen"></p>
-  <label>决策步 <input type="range" id="step" min="0" value="0"></label>
+  <p id="replayNotice" role="status" hidden></p>
+  <div class="row replay-nav">
+   <button id="stepPrev">上一步</button>
+   <label>决策步 <input type="range" id="step" min="0" value="0"></label>
+   <button id="stepNext">下一步</button>
+  </div>
   <output id="move"></output>
+  <div id="replayScene"></div>
+  <h4 id="actionCount">所有行动</h4>
+  <p>按引擎顺序列出候选；同名行动保留各自概率。固定验证选取概率最高的可用行动。</p>
+  <div class="replay-table" tabindex="0" aria-labelledby="actionCount">
+   <table>
+    <thead><tr><th scope="col">#</th><th scope="col">行动</th><th scope="col" class="replay-prob">概率</th><th scope="col">状态</th></tr></thead>
+    <tbody id="replayActions"></tbody>
+   </table>
+  </div>
  </section>
 </section>
 

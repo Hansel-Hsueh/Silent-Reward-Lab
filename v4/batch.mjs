@@ -2,6 +2,7 @@ import {runLocal} from '../rollouts.mjs';
 import {LaneUnavailable} from '../episode-pool.mjs';
 import {nextAuto} from '../autosave.mjs';
 import {FIXED_SEED} from './progress.mjs';
+import {BINS,E} from './model.mjs';
 
 export function boundarySize(state){
   const {seq,settings,progress}=state;
@@ -11,12 +12,12 @@ export function boundarySize(state){
 }
 export function jobFor(state,mode,measure=false){
   const {model:{L,w},seq,settings}=state;
-  const sparse=mode==='train'?{bins:L.shape?.bins??2048,width:L.e??16}:undefined;
+  const sparse=mode==='train'?{bins:L.shape?.bins??BINS,width:L.e??E}:undefined;
   return {arch:4,mode,w,seq,sparse,options:{d:L.d,shape:L.shape,settings,seed:FIXED_SEED,measure}};
 }
-export async function play(call,module,pool,state,mode,count,workers,measure=false,recover=false){
+export async function play(call,module,pool,state,mode,count,workers,measure=false,{recover=false,simd=true}={}){
   const job=jobFor(state,mode,measure),width=Math.min(workers,count);
-  job.options.frameBytes=Math.floor(192*1024*1024/width);
+  Object.assign(job.options,{frameBytes:Math.floor(192*1024*1024/width),simd});
   // One episode per block. Reduction order depends only on the seed index.
   if(width<=1)return runLocal(call,job,count,1);
   try{return await pool.run(module,job,count,1,width)}

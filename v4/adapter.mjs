@@ -1,6 +1,7 @@
 import {fields,layoutNew,estimateStep,presets as shapePresets,standard} from './shape.mjs';
 import {checkSamples,checkpointHeader,commit,fresh,load,save} from './train.mjs';
 import {boundarySize,play} from './batch.mjs';
+import {ValidationReplay} from './validation-replay.mjs';
 import {applyRecipe,defaultRecipe,labels,max,min,normalizeRecipe,rewardGroups} from './rewards.mjs';
 import {checkLatestEvery,checkVerifyCount,checkVerifyEvery,emptyProgress,logValidation,resetHistory} from './progress.mjs';
 
@@ -49,6 +50,7 @@ export const model={
   checkSamples,
   boundarySize,
   play,
+  ValidationReplay,
   rewards:{defaultRecipe,labels,min,max,normalizeRecipe,rewardGroups,applyRecipe},
   progress:{emptyProgress,checkLatestEvery,checkVerifyEvery,checkVerifyCount,logValidation,resetHistory}
 };

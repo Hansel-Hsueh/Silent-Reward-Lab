@@ -22,6 +22,8 @@ export async function checkV4({call,run,until,dir}){
   await click('fresh');
   await until("document.querySelector('#status').textContent.replaceAll(',','').includes('270305 参数')");
   await page('train');
+  const builtin=Math.min(8,await run('navigator.hardwareConcurrency')||2);
+  assert.ok(await run(`document.querySelector('#perfState').textContent.includes('${builtin} 路 / 每批 ${2*builtin} 局')`));
   assert.ok(await run("['ascension','cap','lr','gamma'].every(id=>document.getElementById(id).closest('[data-page]').dataset.page==='train')"));
   assert.ok(await run("document.querySelector('#updateMode').value==='full' && document.querySelector('#sampleLimit').disabled"));
   await run(`const mode=document.querySelector('#updateMode'),limit=document.querySelector('#sampleLimit');
@@ -48,6 +50,24 @@ export async function checkV4({call,run,until,dir}){
   const saves=join(dir,'checkpoints','v4','rl','default'),latest=join(saves,'latest.json');
   const best=join(saves,readdirSync(saves).find(p=>/^best-.*\.json$/.test(p))),bestBody=readFileSync(best,'utf8'),ck=JSON.parse(bestBody);
   assert.equal(ck.seq,1);assert.equal(ck.settings.minibatch,4);assert.equal(ck.progress.validation[0].n,8);assert.ok(!existsSync(latest));
+  assert.deepEqual(await run("[...document.querySelector('#replaySeed').options].map(o=>Number(o.text.split(' ')[0]))"),
+    Array.from({length:8},(_,i)=>800000+2*i));
+  await run("{const s=document.querySelector('#replaySeed');s.value=7;s.dispatchEvent(new Event('change'))}");
+  await until("!document.querySelector('#replaySeed').disabled && document.querySelector('#replaySeed').value==='7'");
+  assert.ok(await run("document.querySelector('#replayWhen').textContent.includes('训练 1 局时')"));
+  assert.ok(await run(`(()=>{const table=[...document.querySelectorAll('#replayActions tr')];
+    return table.length>1 && table.filter(r=>r.classList.contains('replay-chosen')).length===1 &&
+      Math.abs(table.reduce((s,r)=>s+Number(r.querySelector('.replay-prob').title.split('：')[1]),0)-1)<1e-12;
+  })()`));
+  await click('stepNext');assert.equal(await run("document.querySelector('#step').value"),'1');
+  await click('stepPrev');assert.equal(await run("document.querySelector('#step').value"),'0');
+  assert.ok(await run(`(()=>{const step=document.querySelector('#step');
+    for(let i=0;i<=+step.max;i++){step.value=i;step.dispatchEvent(new Event('input'));
+      if(document.querySelector('#replayScene .replay-card') &&
+        document.querySelector('#replayScene').textContent.includes('能量'))return true}
+    return false;
+  })()`));
+  assert.equal(readFileSync(best,'utf8'),bestBody);
   await click('eval');await until("document.querySelector('#bestState').textContent.includes('保留 best')");
   assert.equal(readFileSync(best,'utf8'),bestBody);
   assert.equal(await run("document.querySelectorAll('#valCurve circle').length"),1);
@@ -138,6 +158,7 @@ export async function checkV4({call,run,until,dir}){
   await click('one');await until(`${episode(502)} && ${textHas('latestState','第 502 局')}`);
   const customBody=readFileSync(namedLatest,'utf8'),custom=JSON.parse(customBody);
   assert.deepEqual(custom.progress.validation.map(row=>[row.seq,row.n]),[[1,8],[500,8],[502,3]]);
+  assert.equal(await run("document.querySelector('#replaySeed').options.length"),3);
   assert.equal(readdirSync(namedDir).filter(name=>/^best-.*\.json$/.test(name)).length,2);
 
   await settings(0,0,3);

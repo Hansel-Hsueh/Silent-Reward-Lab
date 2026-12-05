@@ -3,6 +3,8 @@ import {nextAuto} from '../autosave.mjs';
 import {bindRecipeSteppers} from '../recipe-stepper.mjs';
 import {drawCurve,drawTrainTrace} from './curve.mjs';
 import {rewardEditor} from './reward-editor.mjs';
+import {renderStep} from './replay.mjs';
+import {endingName} from './game-zh.mjs';
 
 const $=id=>document.getElementById(id);
 const run=new URLSearchParams(location.search).get('run')??'default';
@@ -14,8 +16,9 @@ $('modelTag').textContent=`当前模型 · ${model.label}`;
 $('runName').value=run;
 $('runDirectory').textContent=`存档目录：${model.runDirPrefix}${run}/`;
 
-let busy=false,loop=false,seq=0,valid=false,log=[],savePending=false;
+let busy=false,loop=false,seq=0,valid=false,savePending=false,replaySet=null,shownReplay=null;
 let progress=model.progress.emptyProgress(),timings=[];
+const replayNodes={move:$('move'),scene:$('replayScene'),actions:$('replayActions'),count:$('actionCount')};
 
 // Build model preset options & parameter inputs purely from the model binding.
 for(const preset of model.presets)$('preset').add(new Option(preset.label,preset.key));
@@ -68,6 +71,7 @@ function buttons(){
   $('applyVerify').disabled=locked||savePending||!integerField('verifyEvery')||!integerField('verifyCount');
   $('applyPerf').disabled=locked||savePending||!integerField('workers')||!integerField('minibatch');
   $('retrySave').hidden=!savePending;$('retrySave').disabled=locked||!savePending;
+  replayButtons();
 }
 
 function send(op,params={}){busy=true;buttons();worker.postMessage({op,...params})}
@@ -128,14 +132,52 @@ $('file').onchange=async()=>{
   catch(e){busy=false;buttons();$('status').textContent=e.message}
 };
 
-function showStep(){
-  const i=+$('step').value,row=log[i];
-  if(!row)return;
-  $('move').textContent=`第 ${i+1} / ${log.length} 步 · 第 ${row.floor} 层 · `+
-    `${row.branch==='combat'?'战斗':'经营'}：${row.action}（策略概率 ${(row.prob*100).toFixed(1)}%）· `+
-    `估值 ${row.value.toFixed(3)} · 奖励 ${row.r.toFixed(3)}`;
+function replayButtons(){
+  const n=shownReplay?.log.length??0,i=+$('step').value,locked=busy||loop;
+  $('replaySeed').disabled=locked||!replaySet;
+  $('step').disabled=locked||n<2;
+  $('stepPrev').disabled=locked||i<1;
+  $('stepNext').disabled=locked||i+1>=n;
 }
+function showStep(){
+  const log=shownReplay?.log??[],i=+$('step').value;
+  renderStep(replayNodes,log[i],i,log.length);
+  $('step').setAttribute('aria-valuetext',log.length?'第 '+(i+1)+' / '+log.length+' 步':'无决策');
+  replayButtons();
+}
+function replayNotice(text='',bad=false){
+  const node=$('replayNotice');
+  node.hidden=!text;node.textContent=text;node.classList.toggle('bad',bad);
+}
+function showReplay(replay,newSet){
+  if(newSet){
+    replaySet=newSet;
+    $('replaySeed').replaceChildren(...newSet.seeds.map((r,i)=>new Option(
+      `${r.seed} · 第 ${r.floor} 层 · ${endingName(r.stop)}`,i
+    )));
+  }
+  shownReplay=replay;
+  const row=replaySet.seeds[replay.index];
+  $('review').hidden=false;$('replaySeed').value=replay.index;
+  $('replayWhen').textContent=`训练 ${replaySet.seq} 局时 · 固定验证 ${replaySet.seeds.length} 个种子 · `+
+    `A${replaySet.ascension} · ${row.steps} 步 · 奖励 ${row.total.toFixed(2)}`;
+  $('step').max=Math.max(0,replay.log.length-1);$('step').value=0;
+  replayNotice();showStep();
+}
+function clearReplay(){
+  replaySet=shownReplay=null;
+  $('review').hidden=true;$('replaySeed').replaceChildren();
+  replayNotice();showStep();
+}
+$('replaySeed').onchange=()=>{
+  const index=+$('replaySeed').value;
+  if(!replaySet||index===shownReplay?.index)return;
+  replayNotice('正在用该次验证的模型生成回看…');
+  send('replay',{index,id:replaySet.id});
+};
 $('step').oninput=showStep;
+$('stepPrev').onclick=()=>{$('step').stepDown();showStep()};
+$('stepNext').onclick=()=>{$('step').stepUp();showStep()};
 
 function plotTraining(){drawTrainTrace($('trainCurve'),$('trainTraceInfo'),progress.trainTrace,seq,$('trainMetric').value)}
 function plotValidation(){
@@ -157,10 +199,15 @@ function speedSummary(){
 
 worker.onmessage=({data:r})=>{
   busy=false;
+  if(r.op==='replay'){
+    if(r.error){$('replaySeed').value=shownReplay?.index??0;replayNotice(r.error,true)}
+    else showReplay(r.replay);
+    buttons();return;
+  }
   if(r.error){loop=false;$(r.op==='eval'?'evalResult':'status').textContent=r.error;buttons();return}
   const reset=['fresh','load','load-latest'].includes(r.op);
   const historyReset=reset||r.rewardChanged||r.trainingChanged;
-  if(reset||r.op==='performance')timings=[];
+  if(reset||r.op==='performance'||r.op==='training-settings')timings=[];
   if(r.timing){timings.push(r.timing);if(timings.length>16)timings.shift()}
   seq=r.seq;progress=r.progress;savePending=!!r.saveError;
   if(reset||r.op==='info'||r.op==='reward-settings')editor.sync(r.s.cfg,r.rewardDefault);
@@ -169,10 +216,8 @@ worker.onmessage=({data:r})=>{
   const warning=[r.warning,diskWarning].filter(Boolean).join('\n');
   if(warning)loop=false;
   $('saveWarning').textContent=warning;$('saveWarning').hidden=!warning;
-  if(r.replay){
-    log=r.replay;$('review').hidden=!log.length;$('step').max=Math.max(0,log.length-1);$('step').value=0;
-    $('replayWhen').textContent=`训练 ${seq} 局时`;showStep();
-  }else if(historyReset){$('review').hidden=true;log=[]}
+  if(r.replaySet)showReplay(r.replay,r.replaySet);
+  else if(historyReset)clearReplay();
   if(r.op==='load'||r.op==='load-latest'||r.op==='info'){
     setDraft(r.shape??model.defaultShape);
   }
@@ -205,7 +250,7 @@ worker.onmessage=({data:r})=>{
   $('bestState').textContent=r.best?`${r.best.updated?'已更新':'保留'} best：第 ${r.best.bestSeq} 局 · `+
     `均奖 ${r.best.score.toFixed(2)} · ${r.best.file}`:'等待固定验证';
   if(historyReset||r.op==='train'||r.op==='info')plotTraining();
-  if(historyReset||r.replay||r.op==='info'||r.op==='verify-settings')plotValidation();
+  if(historyReset||r.replaySet||r.op==='info'||r.op==='verify-settings')plotValidation();
   if(r.ck){
     const link=document.createElement('a');
     const url=URL.createObjectURL(new Blob([JSON.stringify(r.ck)],{type:'application/json'}));

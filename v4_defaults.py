@@ -2,7 +2,9 @@
 import json
 import re
 from checkpoint_store import atomic_write, file_lock, read_json
-from v4_checkpoint_store import net_size, integer, number, MAX_INTERVAL, MAX_VERIFY_COUNT, REWARD_LENGTHS, _REWARDS
+from v4_checkpoint_store import (
+    net_size, integer, number, LATENT_MODEL, SAMPLES, MAX_INTERVAL, MAX_VERIFY_COUNT, REWARD_LENGTHS, _REWARDS,
+)
 
 MAX_DEFAULTS_BODY = 8192
 DECIMAL = re.compile(r'-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
@@ -28,12 +30,12 @@ def validate(data):
             if value.keys() != {'shape'} or not isinstance(value['shape'], dict):
                 raise ValueError('无效的新模型默认配置')
             shape = value['shape']
-            net_size({'model': 'silent-v4/latent-ac.2', 'd': shape.get('d'), 'shape': shape})
+            net_size({'model': LATENT_MODEL, 'd': shape.get('d'), 'shape': shape})
         elif group == 'training':
             if (not {'ascension', 'cap'} <= value.keys() <= {'ascension', 'cap', 'lr', 'gamma', 'samples'}
                     or not integer(value['ascension'], 0, 20)
                     or not integer(value['cap'], 1, 10000)
-                    or ('samples' in value and not integer(value['samples'], 0, 128))
+                    or ('samples' in value and not integer(value['samples'], SAMPLES['min'], SAMPLES['max']))
                     or ('lr' in value and not number(value['lr'], 1e-8, 1))
                     or ('gamma' in value and not number(value['gamma'], 0, 1))):
                 raise ValueError('无效的默认训练设置')
