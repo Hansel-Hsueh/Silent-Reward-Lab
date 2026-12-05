@@ -16,6 +16,23 @@ $('modelTag').textContent=`当前模型 · ${model.label}`;
 $('runName').value=run;
 $('runDirectory').textContent=`存档目录：${model.runDirPrefix}${run}/`;
 
+// The launcher's port changes on every start. Remember the actual visible
+// experiment on the server, not the editable form or a port-scoped browser key.
+async function rememberRun(){
+  if(document.hidden)return;
+  try{
+    const response=await fetch(`${model.apiBase}/last-run`,{
+      method:'POST',headers:{'Content-Type':'application/json','X-Reward-Lab':'v4-last-run'},
+      body:JSON.stringify({run}),keepalive:true
+    });
+    if(!response.ok)throw Error('HTTP '+response.status);
+    $('runMemoryWarning').hidden=true;
+  }catch{$('runMemoryWarning').hidden=false}
+}
+document.addEventListener('visibilitychange',rememberRun);
+window.addEventListener('focus',rememberRun);
+rememberRun();
+
 let busy=false,loop=false,seq=0,valid=false,savePending=false,replaySet=null,shownReplay=null;
 let progress=model.progress.emptyProgress(),timings=[];
 const replayNodes={move:$('move'),scene:$('replayScene'),actions:$('replayActions'),count:$('actionCount')};

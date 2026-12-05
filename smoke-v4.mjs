@@ -110,6 +110,11 @@ export async function checkV4({call,run,until,dir}){
   const hasNamedPath=`document.querySelector('#runDirectory')?.textContent.includes('/rl/${named}/')`;
   await until(`${hasNamedPath} && ${episode(0)}`);
   assert.equal(await run("document.querySelector('#runName').value"),named);
+  const lastRun=join(dir,'checkpoints','v4','.last-run');
+  for(let tries=0;tries<100&&(!existsSync(lastRun)||readFileSync(lastRun,'utf8')!==named);tries++){
+    await new Promise(resolve=>setTimeout(resolve,20));
+  }
+  assert.equal(readFileSync(lastRun,'utf8'),named);
   await run('window.confirm=()=>true');
   await click('loadLatest');
   await until("document.querySelector('#status').textContent.includes('还没有此实验的 latest')");

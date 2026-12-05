@@ -4,8 +4,8 @@ from pathlib import Path
 from functools import lru_cache
 import webbrowser
 import json
-from checkpoint_store import BEST_CHECK_BODY
-from v4_checkpoint_store import MAX_V4_BODY, check_v4_best, read_v4_latest, run_from_query, store_v4
+from checkpoint_store import BEST_CHECK_BODY, atomic_write, read_json
+from v4_checkpoint_store import DEFAULT_RUN, MAX_V4_BODY, checked_run_name, check_v4_best, read_v4_latest, run_from_query, store_v4
 from v4_defaults import MAX_DEFAULTS_BODY, read_defaults, update_defaults
 from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent
@@ -30,6 +30,16 @@ V4_SAVES = {
     '/api/v4/latest': 'latest', '/api/v4/latest/manual': 'latest-manual',
     '/api/v4/best': 'best', '/api/v4/best/check': 'check',
 }
+
+
+def launch_url(port, directory):
+    base = f'http://127.0.0.1:{port}/'
+    try:
+        with (directory / '.last-run').open('rb') as stream:
+            run = checked_run_name(stream.read(49).decode('ascii'))
+    except (OSError, ValueError):
+        return base
+    return base if run == DEFAULT_RUN else f'{base}?run={run}#train'
 
 
 @lru_cache(maxsize=80)
@@ -63,21 +73,24 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         v4_kind = V4_SAVES.get(url.path)
         is_defaults = url.path == '/api/v4/defaults'
-        if not v4_kind and not is_defaults:
+        is_last_run = url.path == '/api/v4/last-run'
+        if not (v4_kind or is_defaults or is_last_run):
             return self.send_error(404)
-        header = 'v4-defaults' if is_defaults else 'v4-checkpoint'
+        header = 'v4-last-run' if is_last_run else ('v4-defaults' if is_defaults else 'v4-checkpoint')
         host = self.local_host()
         if (host is None or self.headers.get('Origin') != 'http://' + host
                 or self.headers.get('X-Reward-Lab') != header):
             return self.json_reply(403, {'error': '仅允许本地工作台保存'})
-        kind = '默认配置' if is_defaults else '检查点'
+        kind = '实验名' if is_last_run else ('默认配置' if is_defaults else '检查点')
         if self.headers.get_content_type() != 'application/json':
             return self.json_reply(415, {'error': '应为 JSON ' + kind})
         try:
             n = int(self.headers.get('Content-Length', ''))
         except ValueError:
             return self.json_reply(411, {'error': '需要数据长度'})
-        if v4_kind == 'check':
+        if is_last_run:
+            limit = 128
+        elif v4_kind == 'check':
             limit = BEST_CHECK_BODY
         else:
             limit = MAX_DEFAULTS_BODY if is_defaults else MAX_V4_BODY
@@ -89,6 +102,11 @@ class Handler(BaseHTTPRequestHandler):
             body = self.rfile.read(n)
             if len(body) != n:
                 raise ValueError(kind + '未传输完整')
+            if is_last_run:
+                run = checked_run_name(read_json(body, limit).get('run'))
+                self.v4_dir.mkdir(parents=True, exist_ok=True)
+                atomic_write(self.v4_dir, self.v4_dir / '.last-run', run.encode('ascii'))
+                return self.json_reply(200, {'run': run})
             if is_defaults:
                 return self.json_reply(200, update_defaults(self.defaults_path, body))
             if v4_kind == 'check':
@@ -153,4 +171,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 if __name__ == '__main__':
     with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
-        url=f'http://127.0.0.1:{server.server_port}/'; print('Reward Lab:',url,flush=True); webbrowser.open(url); server.serve_forever()
+        url = launch_url(server.server_port, Handler.v4_dir)
+        print('Reward Lab:', url, flush=True)
+        webbrowser.open(url)
+        server.serve_forever()
