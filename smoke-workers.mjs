@@ -8,7 +8,7 @@ import {runLocal} from './rollouts.mjs';
 
 export async function checkWorkers({run,until,dir,blocked}){
   await run(`const field=id=>document.getElementById(id);window.confirm=()=>true;
-    field('cap').value=24;field('cap').dispatchEvent(new Event('input'));field('fresh').click()`);
+    location.hash='train';field('cap').value=24;field('cap').dispatchEvent(new Event('input'));field('applyTraining').click()`);
   await until("field('status').textContent.includes('上限 24 步')");
   await run(`location.hash='train';field('workers').value=8;field('minibatch').value=8;field('applyPerf').click()`);
   await until("field('perfState').textContent.includes('8 路 / 每批 8 局')");

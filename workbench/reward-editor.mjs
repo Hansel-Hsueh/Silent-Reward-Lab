@@ -1,8 +1,7 @@
-import {defaultRecipe,labels,min,max,normalizeRecipe,rewardGroups} from './rewards.mjs';
-
 import {bindRecipeSteppers} from '../recipe-stepper.mjs';
 
-export function rewardEditor(onInput,onApply){
+export function rewardEditor(rewards,onInput,onApply){
+  const {defaultRecipe,labels,min,max,normalizeRecipe,rewardGroups}=rewards;
   const byId=id=>document.getElementById(id);
   const inputs=new Array(labels.length);
   let active=defaultRecipe.slice(),savedText=defaultRecipe.map(String),activeText=savedText.slice();
@@ -37,15 +36,15 @@ export function rewardEditor(onInput,onApply){
       const changed=inputs.some((input,i)=>input.value!==activeText[i]);
       const needsDefault=inputs.some((input,i)=>input.value!==savedText[i]);
       apply.disabled=locked||!valid||!(changed||needsDefault);
-      byId('rewardState').textContent=!valid?`请填写 ${min} 至 ${max} 的有限数值。`:
-        changed?'有未应用的改动。':needsDefault?'当前配方与启动默认值不同。':'当前配方也是启动默认值。';
+      byId('rewardState').textContent=!valid?`范围 ${min} 至 ${max}`:
+        changed?'有未应用改动':needsDefault?'与启动默认不同':'已应用';
     },
     bill(bill){
       const node=byId('rewardBill');
-      if(!bill){node.textContent='完成一局训练后显示本局各项计数与贡献。';return}
+      if(!bill){node.textContent='暂无训练明细';return}
       const lines=bill.counts.flatMap((count,i)=>count?[`${labels[i]}：${count} × ${active[i]} = `+
         `${+(count*active[i]).toFixed(5)}`]:[]);
-      node.textContent=`训练第 ${bill.seq} 局 · 未折扣总奖励 ${+bill.total.toFixed(5)}\n`+lines.join('\n');
+      node.textContent=`训练第 ${bill.seq} 局 · 总奖励 ${+bill.total.toFixed(5)}\n`+lines.join('\n');
     }
   };
 }

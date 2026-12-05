@@ -19,13 +19,19 @@ export async function checkV4({call,run,until,dir}){
   assert.ok(await run("document.querySelector('#fresh').disabled && document.querySelector('#preview').textContent.includes('整除')"));
   await run("const p=document.querySelector('#preset');p.value='compare';p.dispatchEvent(new Event('change'))");
   assert.ok(await run("document.querySelector('#preview').textContent.replaceAll(',','').includes('270305') && document.querySelector('#status').textContent.replaceAll(',','').includes('204769')"));
-  await run("const c=document.querySelector('#cap');c.value=10;c.dispatchEvent(new Event('input'));document.querySelector('#fresh').click()");
+  await click('fresh');
   await until("document.querySelector('#status').textContent.replaceAll(',','').includes('270305 参数')");
   await page('train');
+  assert.ok(await run("['ascension','cap','lr','gamma'].every(id=>document.getElementById(id).closest('[data-page]').dataset.page==='train')"));
+  await run("const c=document.querySelector('#cap');c.value=0;c.dispatchEvent(new Event('input'))");
+  assert.ok(await run("document.querySelector('#applyTraining').disabled && !document.querySelector('#fresh').disabled"));
+  await run("c.value=10;c.dispatchEvent(new Event('input'));const l=document.querySelector('#lr');l.value='0.0005';l.dispatchEvent(new Event('input'));const g=document.querySelector('#gamma');g.value='0.99';g.dispatchEvent(new Event('input'));document.querySelector('#applyTraining').click()");
+  await until("document.querySelector('#status').textContent.includes('上限 10 步') && document.querySelector('#status').textContent.includes('η=0.0005') && document.querySelector('#status').textContent.includes('γ=0.99')");
   await run("document.querySelector('#workers').value=2;document.querySelector('#minibatch').value=4");
   await click('applyPerf');
   await until("document.querySelector('#perfState').textContent.includes('2 路 / 每批 4 局')");
   await click('one');await until(episode(1));
+  assert.ok(await run("document.querySelector('#speed').textContent.includes('步/秒') && document.querySelector('#speed').textContent.includes('局/分')"));
   assert.equal(await run("document.querySelectorAll('#trainCurve circle').length"),1);
   await page('eval');await click('eval');
   await until("document.querySelector('#evalResult').textContent.includes('固定 8 局') && document.querySelector('#move').textContent.includes('策略概率') && document.querySelector('#bestState').textContent.includes('已更新 best')");
@@ -166,11 +172,12 @@ export async function checkV4({call,run,until,dir}){
   await click('applyRewards');await until(textHas('status','新奖励配方已应用'));
   const defaults=JSON.parse(readFileSync(join(dir,'v4-defaults.json')));
   assert.equal(defaults.reward.display[14],'0.10');
-  assert.equal(defaults.network.cap,10);
+  assert.deepEqual(Object.keys(defaults.network),['shape']);
+  assert.deepEqual(defaults.training,{cap:10,ascension:20,lr:0.0005,gamma:0.99,samples:0});
   assert.deepEqual(defaults.validation,{every:10,count:5}); // loading the 0/3 checkpoint did not save those values
   await click('rewardDefaults'); // unapplied draft
   await call('Page.navigate',{url:`${origin}/?run=startup-test#rewards`});
   await until("document.querySelector('#reward-14')?.value==='0.10' && document.querySelector('#one')?.disabled===false");
-  assert.ok(await run("document.querySelector('#status').textContent.includes('已训练 0 局')"));
+  assert.ok(await run("document.querySelector('#status').textContent.includes('已训练 0 局') && document.querySelector('#lr').value==='0.0005' && document.querySelector('#gamma').value==='0.99'"));
   console.log('PASS: v4 browser, named checkpoints, precision stepping, applied defaults and checkpoint precedence');
 }

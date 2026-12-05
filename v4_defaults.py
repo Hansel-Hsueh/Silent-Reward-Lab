@@ -6,10 +6,11 @@ from v4_checkpoint_store import net_size, integer, number, MAX_INTERVAL, MAX_VER
 
 MAX_DEFAULTS_BODY = 8192
 DECIMAL = re.compile(r'-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
+GROUPS = {'reward', 'network', 'training', 'performance', 'latest', 'validation'}
 
 
 def validate(data):
-    if not isinstance(data, dict) or data.keys() - {'reward', 'network', 'performance', 'latest', 'validation'}:
+    if not isinstance(data, dict) or data.keys() - GROUPS:
         raise ValueError('未知的默认设置')
     for group, value in data.items():
         if not isinstance(value, dict):
@@ -24,11 +25,18 @@ def validate(data):
                         or not 1 <= len(raw) <= 128 or not DECIMAL.fullmatch(raw) or float(raw) != weight):
                     raise ValueError('奖励数值或显示精度无效')
         elif group == 'network':
-            if (value.keys() != {'shape', 'ascension', 'cap'} or not integer(value['ascension'], 0, 20)
-                    or not integer(value['cap'], 1, 10000) or not isinstance(value['shape'], dict)):
+            if value.keys() != {'shape'} or not isinstance(value['shape'], dict):
                 raise ValueError('无效的新模型默认配置')
             shape = value['shape']
             net_size({'model': 'silent-v4/latent-ac.2', 'd': shape.get('d'), 'shape': shape})
+        elif group == 'training':
+            if (not {'ascension', 'cap'} <= value.keys() <= {'ascension', 'cap', 'lr', 'gamma', 'samples'}
+                    or not integer(value['ascension'], 0, 20)
+                    or not integer(value['cap'], 1, 10000)
+                    or ('samples' in value and not integer(value['samples'], 0, 128))
+                    or ('lr' in value and not number(value['lr'], 1e-8, 1))
+                    or ('gamma' in value and not number(value['gamma'], 0, 1))):
+                raise ValueError('无效的默认训练设置')
         elif group == 'performance':
             if (value.keys() != {'workers', 'minibatch'} or not integer(value['workers'], 1, 16)
                     or not integer(value['minibatch'], 1, 64)):

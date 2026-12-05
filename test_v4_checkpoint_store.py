@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from v4_checkpoint_store import check_v4_best, net_size, read_v4_latest, run_from_query, store_v4
+from v4_defaults import read_defaults, update_defaults
 
 
 class V4CheckpointStoreTest(unittest.TestCase):
@@ -181,3 +182,23 @@ class V4CheckpointStoreTest(unittest.TestCase):
         shape = dict(bins=2048, e=32, d=96, slots=4, depth=1, heads=4, ff=160, h=64, branchDepth=1, branchHeads=2)
         self.assertEqual(net_size(dict(model=model, shape=shape, d=96)), 204769)
         self.assertEqual(net_size(dict(model=model, shape=dict(shape, bins=4096), d=96)), 270305)
+
+    def test_defaults_store_network_and_training_settings(self):
+        path = self.directory / 'v4-defaults.json'
+        shape = dict(bins=2048, e=32, d=96, slots=4, depth=1, heads=4, ff=160, h=64, branchDepth=1, branchHeads=2)
+        saved = update_defaults(path, json.dumps({'network': {'shape': shape}}).encode())
+        self.assertEqual(saved, {'network': {'shape': shape}})
+        saved = update_defaults(
+            path,
+            json.dumps({'training': {'ascension': 15, 'cap': 1500, 'lr': 0.0005, 'gamma': 0.99}}).encode(),
+        )
+        self.assertEqual(read_defaults(path), saved)
+        for bad in (
+            {'training': {'ascension': 20, 'cap': 2200, 'lr': 0}},
+            {'training': {'ascension': 20, 'cap': 2200, 'lr': 2}},
+            {'training': {'ascension': 20, 'cap': 2200, 'gamma': -0.1}},
+            {'training': {'ascension': 20, 'cap': 2200, 'gamma': 1.1}},
+            {'network': {'shape': shape, 'cap': 100}},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                update_defaults(path, json.dumps(bad).encode())

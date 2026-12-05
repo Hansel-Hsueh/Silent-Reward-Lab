@@ -113,7 +113,7 @@ def checked_header(ck):
     if (not isinstance(settings, dict) or not integer(settings.get('ascension'), 0, 20)
             or not integer(settings.get('cap'), 1, 10_000)
             or not number(settings.get('gamma'), 0, 1) or not number(settings.get('lr'), 1e-8, 1)
-            or not integer(settings.get('samples'), 1, 128)
+            or not integer(settings.get('samples', 32), 0, 128)
             or not integer(settings.get('minibatch', 1), 1, 64)
             or not isinstance(settings.get('cfg'), list) or len(settings['cfg']) not in REWARD_LENGTHS
             or not all(number(x, _REWARDS['min'], _REWARDS['max']) for x in settings['cfg'])

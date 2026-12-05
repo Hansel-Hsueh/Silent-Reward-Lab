@@ -9,19 +9,20 @@ from v4_checkpoint_store import MAX_V4_BODY, check_v4_best, read_v4_latest, run_
 from v4_defaults import MAX_DEFAULTS_BODY, read_defaults, update_defaults
 from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent
-FILES = {'/': ('v4/index.html', 'text/html; charset=utf-8')}
+FILES = {'/': ('workbench/index.html', 'text/html; charset=utf-8')}
 FILES['/v4/'] = FILES['/']
 FILES['/v4/reward-schema.json'] = ('v4/reward-schema.json', 'application/json; charset=utf-8')
 FILES['/sts-public.wasm'] = ('sts-public.wasm', 'application/wasm')
 MODULES = (
     'policy', 'engine', 'tensor-codec', 'autosave', 'batching', 'rollouts', 'episode-pool',
-    'rollout-worker', 'recipe-stepper', 'sim-public/events', 'sim-public/catalog',
+    'rollout-worker', 'recipe-stepper', 'model-binding', 'sim-public/events', 'sim-public/catalog',
 )
+WORKBENCH_MODULES = ('ui', 'worker', 'curve', 'reward-editor')
 V4_MODULES = (
-    'ui', 'worker', 'train', 'model', 'features', 'map', 'events', 'encoder', 'latent', 'shape',
-    'progress', 'curve', 'cache', 'kernel', 'batch', 'rewards', 'reward-editor', 'optimizer', 'public-event', 'frame-pool',
+    'adapter', 'train', 'model', 'features', 'map', 'events', 'encoder', 'latent', 'shape',
+    'progress', 'cache', 'kernel', 'batch', 'rewards', 'optimizer', 'public-event', 'frame-pool',
 )
-for name in (*MODULES, *('v4/' + module for module in V4_MODULES)):
+for name in (*MODULES, *('workbench/' + module for module in WORKBENCH_MODULES), *('v4/' + module for module in V4_MODULES)):
     FILES[f'/{name}.mjs'] = (f'{name}.mjs', 'text/javascript; charset=utf-8')
 V4_SAVES = {
     '/api/v4/latest': 'latest', '/api/v4/latest/manual': 'latest-manual',
