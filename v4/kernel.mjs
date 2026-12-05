@@ -73,7 +73,7 @@ export class Frame {
   }
   reset(w,record){
     this.w=w;this.record=record;this.used=0;this.refsUsed=0;this.ops=0;
-    this.rows.length=0;this.routes.clear();
+    this.rows.length=0;this.routes.clear();this.forcedRow=null;
   }
   release(){
     this.reset(null,false);
@@ -135,7 +135,7 @@ export class Frame {
         end=x+k;
       }
     }
-    const simd=this.simd&&w instanceof Float32Array&&useSIMD(count,k,n);
+    const simd=this.simd&&w instanceof Float32Array&&useSIMD(count,k,n,!!this.forwardArena);
     if(simd)forwardSIMD(v,w,refs,xs,count,p,k,n,dest,this.forwardArena);
     else linearForward(v,w,refs,xs,count,p,k,n,dest);
     if(tanh)for(let i=dest;i<dest+count*n;i++)v[i]=Math.tanh(0+v[i]);
@@ -194,6 +194,15 @@ export class Frame {
     this.add(legacy?SINGLE:ATTEND,y,n,q,keys,values,count,ps,heads);
     return y;
   }
+  forcedOutput(value,bias,actionRow){
+    // softmax([logit]) = [1]; the policy logit has zero adjoint. Reuse
+    // the value slot (reverse seeds its critic adjoint last). Keep the row
+    // for the sparse reducer's "visited buckets" contract.
+    this.forcedRow=actionRow;
+    logitsBuffer(this,1);this.logits[0]=value;
+    this.output(1,value,bias);
+    return this;
+  }
   output(count,value,bias){
     this.pBuffer=grow(this.pBuffer,count);
     const p=this.pBuffer.subarray(0,count);let max=-Infinity;
@@ -218,6 +227,7 @@ export class Frame {
     const refs=arena?.refs??this.refs,t=this.tape,p=this.probs;
     if(arena)target=arena.dw;
     g.fill(0,0,this.used);
+    if(dirty&&this.forcedRow)for(let k=0;k<this.forcedRow.length;k+=2)dirty[this.forcedRow[k]]=1;
     for(let j=0;j<p.length;j++)g[this.logits[j]]=adv*(+(i===j)-p[j]);
     g[this.valueAt]=critic;target[this.bias]+=critic;
     for(let s=this.ops-1;s>=0;s--){
@@ -282,6 +292,7 @@ export class Frame {
           break;
         case ATTEND:case SINGLE:{
           const dim=n/scale,norm=1/Math.sqrt(dim);
+          if(arena){arena.attention(y,a,b,c,d,n,scale,e,norm,op===SINGLE);break}
           for(let head=0;head<scale;head++){
             const lo=head*dim,hi=lo+dim,base=e+head*d;
             for(let j=0;j<d;j++){

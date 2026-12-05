@@ -38,21 +38,27 @@ function cross(frame,queries,nq,source,ns,weights,d,heads){
   return frame.pairBatch(queries,projected,nq,d);
 }
 
-export function forwardLatentFrame(model,x,frame,keep=false,cache){
+export function forwardLatentFrame(model,x,frame,keep=false,cache,pruneForced=false){
   const {w,L}=model,{d,h,shape}=L,{slots,heads,ff,branchHeads}=shape;
   const n=x.objects.length,count=x.actions.length;
   frame.reset(w,keep);
+  const forced=pruneForced&&count===1;
   let objects=inputBank(frame,L,x,cache),summaries=frame.list(slots);
   for(let i=0;i<slots;i++)frame.refs[summaries+i]=frame.parameter(L.slots+i*d,d);
   // N objects -> S independent summaries -> N contextual objects.
   for(const block of L.blocks){
     summaries=cross(frame,summaries,slots,objects,n,block.read,d,heads);
-    const contextual=cross(frame,objects,n,summaries,slots,block.write,d,heads);
-    const hidden=frame.linearBatch(contextual,n,block.up,d,ff,true);
-    const down=frame.linearBatch(hidden,n,block.down,ff,d);
-    objects=frame.pairBatch(contextual,down,n,d);
+    // All source objects influence the summaries above. Only in the LAST
+    // block, with no policy consumer, is the global object's write/FFN enough.
+    const outputs=forced&&block===L.blocks.at(-1)?1:n;
+    const contextual=cross(frame,objects,outputs,summaries,slots,block.write,d,heads);
+    const hidden=frame.linearBatch(contextual,outputs,block.up,d,ff,true);
+    const down=frame.linearBatch(hidden,outputs,block.down,ff,d);
+    objects=frame.pairBatch(contextual,down,outputs,d);
   }
-  const value=frame.linear(frame.refs[objects],L.value,d,1),branch=L.branches[+(x.branch==='combat')];
+  const value=frame.linear(frame.refs[objects],L.value,d,1);
+  if(forced)return frame.forcedOutput(value,L.bias,x.actions[0].row);
+  const branch=L.branches[+(x.branch==='combat')];
   const unique=frame.list(count);let actions=frame.list(count),nq=0;
   for(let i=0;i<count;i++){
     const prior=keep?-1:duplicate(x,i);

@@ -72,6 +72,66 @@ void linear_forward(const double *x, const float *w, double *y, double *pack,
     }
 }
 
+// Store 8 output channels together, once per frozen matrix. Dot products
+// then vectorize across output channels (no horizontal sum, even with one token).
+void pack_panel8(const float *w, double *panel, int k, int n) {
+    for (int j = 0; j < n; j += 8)
+        for (int t = 0; t < k; ++t)
+            for (int l = 0; l < 8; ++l)
+                panel[(j*k)+8*t+l] = w[(j+l)*k+t];
+}
+
+void forward_panel8(const double *x, const double *panel, double *y, int count, int k, int n) {
+    for (int i = 0; i < count; i += 2) {
+        const double *a = x+i*k;
+        const double *b = i+1<count ? a+k : a;
+        for (int j = 0; j < n; j += 8) {
+            v128_t sa[4], sb[4];
+            #pragma clang loop unroll(full)
+            for (int l = 0; l < 4; ++l) sa[l] = sb[l] = wasm_f64x2_splat(0);
+            const double *row = panel+j*k;
+            for (int t = 0; t < k; ++t) {
+                v128_t u = wasm_f64x2_splat(a[t]), v = wasm_f64x2_splat(b[t]);
+                #pragma clang loop unroll(full)
+                for (int l = 0; l < 4; ++l) {
+                    v128_t w = wasm_v128_load(row+8*t+2*l);
+                    sa[l] = wasm_f64x2_add(sa[l], wasm_f64x2_mul(w,u));
+                    sb[l] = wasm_f64x2_add(sb[l], wasm_f64x2_mul(w,v));
+                }
+            }
+            #pragma clang loop unroll(full)
+            for (int l = 0; l < 4; ++l) {
+                wasm_v128_store(y+i*n+j+2*l,sa[l]);
+                if (i+1<count) wasm_v128_store(y+(i+1)*n+j+2*l,sb[l]);
+            }
+        }
+    }
+}
+
+// v/g are already resident for the whole reverse frame. Keep the token order
+// and legacy combined update: shared key/value adjoints must accumulate twice.
+void attention_reverse(const double *v, double *g, int y, int q,
+                       const int *keys, const int *values, int count, int n,
+                       int heads, int ps, double norm, int legacy) {
+    int dim = n/heads;
+    for (int head = 0; head < heads; ++head) {
+        int lo = head*dim, hi = lo+dim;
+        for (int j = 0; j < count; ++j) {
+            int key = keys[j], value = values[j];
+            double prob = v[ps+head*count+j], dot = 0;
+            for (int k = lo; k < hi; ++k)
+                dot += g[y+k]*(v[value+k]-v[y+k]);
+            double ds = (prob*norm)*dot;
+            if (legacy) for (int k = lo; k < hi; ++k) {
+                g[key+k] += prob*g[y+k]+ds*v[q+k];
+                g[q+k] += ds*v[key+k];
+            } else for (int k = lo; k < hi; ++k) {
+                g[q+k] += ds*v[key+k]; g[key+k] += ds*v[q+k]; g[value+k] += prob*g[y+k];
+            }
+        }
+    }
+}
+
 // A scalar projection is common in sparse embeddings and the route DAG.
 void reverse_one(const double *restrict a, const float *restrict w, const double *restrict z,
                  double *restrict ga, double *restrict dw, int k, int n) {

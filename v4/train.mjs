@@ -57,7 +57,7 @@ export function rollout(call,model,settings,seed,options={}){
   let arena=null;
   function project(obs,frame,keep){
     frame.simd=simd;frame.forwardArena=arena;
-    return forward(model,obs,frame,keep,frozen);
+    return forward(model,obs,frame,keep,frozen,true);
   }
   function backprop(frame,i,ret){
     const delta=ret-frame.value;

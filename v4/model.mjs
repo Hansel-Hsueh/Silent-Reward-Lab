@@ -16,11 +16,14 @@ export function create(d=64,seed=41){
   w.fill(.8,L.walk,L.fly+d);w[L.bias]=0;
   return {L,w};
 }
-export function forwardLegacyFrame(model,x,frame,keep=false,cache){
+export function forwardLegacyFrame(model,x,frame,keep=false,cache,pruneForced=false){
   const {w,L}=model,{d,h}=L,H=L.heads[+(x.branch==='combat')],n=x.objects.length;
   frame.reset(w,keep);
   const mem=inputBank(frame,L,x,cache),query=frame.gate(frame.refs[mem],L.query,d);
   const ctx=frame.attention(query,mem,mem,n,d,1,true),scene=frame.pair(ctx,frame.refs[mem],d);
+  if(pruneForced&&x.actions.length===1){
+    return frame.forcedOutput(frame.linear(scene,L.value,d,1),L.bias,x.actions[0].row);
+  }
   const broadcast=frame.gate(ctx,L.context,d),objects=frame.list(n),bank=frame.list(n);
   for(let i=0;i<n;i++){
     const out=frame.pair(frame.refs[mem+i],broadcast,d);frame.refs[objects+i]=out;
